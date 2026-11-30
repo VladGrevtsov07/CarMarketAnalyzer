@@ -1,4 +1,6 @@
 import os
+import json
+from datetime import datetime
 from typing import List, Optional
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Depends, Query, HTTPException, status
@@ -8,7 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from .database import get_db, engine, Base, SessionLocal
-from .models import Car, Brand, CarModel, City, CarPhoto, User, Role, Favorite
+from .models import Car, Brand, CarModel, City, CarPhoto, User, Role, Favorite, SearchHistory
 from .schemas import UserRegister, UserLogin, TokenResponse, UserOut
 from .auth import hash_password, verify_password, create_access_token, require_user, get_current_user
 
@@ -173,6 +175,112 @@ def get_favorite_cars(current_user: User = Depends(require_user), db: Session = 
         })
 
     return {"total": len(results), "items": results}
+
+
+# --- ИСТОРИЯ ПОИСКОВЫХ ЗАПРОСОВ ---
+
+@app.get("/api/search-history")
+def get_search_history(current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Возвращает историю поисковых запросов авторизованного пользователя"""
+    history = (
+        db.query(SearchHistory)
+        .filter(SearchHistory.user_id == current_user.id)
+        .order_by(SearchHistory.created_at.desc())
+        .limit(10)
+        .all()
+    )
+    return [
+        {
+            "id": h.id,
+            "query_text": h.query_text,
+            "filters": json.loads(h.filters_json) if h.filters_json else {},
+            "created_at": h.created_at.strftime("%d.%m.%Y %H:%M")
+        }
+        for h in history
+    ]
+
+
+@app.post("/api/search-history")
+def add_search_history(data: dict, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Сохраняет поисковый запрос пользователя в историю"""
+    filters_data = data.get("filters", {})
+    query_text = data.get("query_text")
+
+    # Формируем читабельное название запроса, если не передано явно
+    if not query_text:
+        parts = []
+        if filters_data.get("brand") and filters_data.get("brand") != "Все марки":
+            parts.append(filters_data["brand"])
+        if filters_data.get("model") and filters_data.get("model") != "Все модели":
+            parts.append(filters_data["model"])
+        if filters_data.get("condition") == "used":
+            parts.append("с пробегом")
+        elif filters_data.get("condition") == "new":
+            parts.append("новые")
+        if filters_data.get("year_from") and filters_data.get("year_to"):
+            parts.append(f"{filters_data['year_from']}-{filters_data['year_to']} гг.")
+        elif filters_data.get("year_from"):
+            parts.append(f"от {filters_data['year_from']} г.")
+        elif filters_data.get("year_to"):
+            parts.append(f"до {filters_data['year_to']} г.")
+        if filters_data.get("price_to"):
+            parts.append(f"до {int(filters_data['price_to']):,} ₽".replace(',', ' '))
+        if filters_data.get("engine_type") and filters_data.get("engine_type") != "Все типы":
+            parts.append(filters_data["engine_type"])
+
+        query_text = ", ".join(parts) if parts else "Все объявления"
+
+    # Проверяем, был ли уже такой же запрос у пользователя
+    existing = (
+        db.query(SearchHistory)
+        .filter(
+            SearchHistory.user_id == current_user.id,
+            SearchHistory.query_text == query_text
+        )
+        .first()
+    )
+
+    if existing:
+        existing.created_at = datetime.utcnow()
+        existing.filters_json = json.dumps(filters_data, ensure_ascii=False)
+        db.commit()
+        db.refresh(existing)
+        return {
+            "id": existing.id,
+            "query_text": existing.query_text,
+            "filters": filters_data,
+            "status": "updated"
+        }
+
+    new_item = SearchHistory(
+        user_id=current_user.id,
+        query_text=query_text,
+        brand_name=filters_data.get("brand"),
+        model_name=filters_data.get("model"),
+        year_from=int(filters_data["year_from"]) if filters_data.get("year_from") else None,
+        year_to=int(filters_data["year_to"]) if filters_data.get("year_to") else None,
+        price_from=int(filters_data["price_from"]) if filters_data.get("price_from") else None,
+        price_to=int(filters_data["price_to"]) if filters_data.get("price_to") else None,
+        filters_json=json.dumps(filters_data, ensure_ascii=False),
+        created_at=datetime.utcnow()
+    )
+    db.add(new_item)
+    db.commit()
+    db.refresh(new_item)
+    return {
+        "id": new_item.id,
+        "query_text": new_item.query_text,
+        "filters": filters_data,
+        "status": "created"
+    }
+
+
+@app.delete("/api/search-history")
+def clear_search_history(current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    """Очищает историю поисковых запросов пользователя"""
+    db.query(SearchHistory).filter(SearchHistory.user_id == current_user.id).delete()
+    db.commit()
+    return {"status": "success", "message": "История очищена"}
 
 
 # --- КАТАЛОГ И ФИЛЬТРЫ ---

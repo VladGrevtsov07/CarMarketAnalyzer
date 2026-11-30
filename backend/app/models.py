@@ -149,6 +149,7 @@ class SearchHistory(Base):
     year_to = Column(Integer, nullable=True)
     price_from = Column(Integer, nullable=True)
     price_to = Column(Integer, nullable=True)
+    filters_json = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     user = relationship("User", back_populates="search_history")

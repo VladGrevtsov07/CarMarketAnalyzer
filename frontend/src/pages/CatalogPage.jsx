@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { carsAPI } from '../api/client';
+import { carsAPI, searchHistoryAPI } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import CarCard from '../components/CarCard';
 import { Search, RotateCcw, Loader2, MapPin, ChevronDown, Check } from 'lucide-react';
 
@@ -36,12 +37,17 @@ const REGION_CHIPS = [
 ];
 
 export default function CatalogPage() {
+  const { user } = useAuth();
+
   const [cars, setCars] = useState([]);
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  // История поиска пользователя (кэш + бэкенд)
+  const [searchHistory, setSearchHistory] = useState([]);
 
   // Выпадающий список сортировки (как на скрине)
   const [sortOpen, setSortOpen] = useState(false);
@@ -83,6 +89,32 @@ export default function CatalogPage() {
     drive: '',
     sort: 'newest'
   });
+
+  // Ключ кэша для истории запросов
+  const cacheKey = user ? `search_history_${user.id}` : 'search_history_guest';
+
+  // Загрузка истории поисковых запросов
+  useEffect(() => {
+    // 1. Читаем из локального кэша для мгновенного отображения
+    const cached = localStorage.getItem(cacheKey);
+    if (cached) {
+      try {
+        setSearchHistory(JSON.parse(cached));
+      } catch (e) {}
+    }
+
+    // 2. Если авторизован, синхронизируем с базой
+    if (user) {
+      searchHistoryAPI.getHistory()
+        .then(items => {
+          if (items && items.length > 0) {
+            setSearchHistory(items);
+            localStorage.setItem(cacheKey, JSON.stringify(items));
+          }
+        })
+        .catch(err => console.error('Ошибка загрузки истории с сервера:', err));
+    }
+  }, [user, cacheKey]);
 
   // Закрытие выпадающего списка сортировки при клике вне его
   useEffect(() => {
@@ -158,9 +190,102 @@ export default function CatalogPage() {
     });
   };
 
+  // Сохранение поискового запроса в историю (кэш + бэкенд)
+  const saveSearchToHistory = (currentFilters, region, condition) => {
+    const hasMeaningfulFilter =
+      Boolean(currentFilters.brand) ||
+      Boolean(currentFilters.model) ||
+      Boolean(currentFilters.price_from) ||
+      Boolean(currentFilters.price_to) ||
+      Boolean(currentFilters.year_from) ||
+      Boolean(currentFilters.year_to) ||
+      Boolean(currentFilters.mileage_to) ||
+      Boolean(currentFilters.engine_type) ||
+      Boolean(currentFilters.transmission) ||
+      Boolean(currentFilters.drive) ||
+      condition !== 'all';
+
+    if (!hasMeaningfulFilter) return;
+
+    // Генерируем краткое красивое название плашки (как на скрине Drom)
+    const parts = [];
+    if (currentFilters.brand && currentFilters.brand !== 'Все марки') parts.push(currentFilters.brand);
+    if (currentFilters.model && currentFilters.model !== 'Все модели') parts.push(currentFilters.model);
+    if (condition === 'used') parts.push('с пробегом');
+    if (condition === 'new') parts.push('новые');
+    if (currentFilters.year_from && currentFilters.year_to) parts.push(`${currentFilters.year_from}-${currentFilters.year_to}`);
+    else if (currentFilters.year_from) parts.push(`от ${currentFilters.year_from}`);
+    else if (currentFilters.year_to) parts.push(`до ${currentFilters.year_to}`);
+    if (currentFilters.price_to) parts.push(`до ${Number(currentFilters.price_to).toLocaleString('ru-RU')} ₽`);
+    if (currentFilters.engine_type && currentFilters.engine_type !== 'Все типы') parts.push(currentFilters.engine_type);
+
+    const queryText = parts.length > 0 ? parts.join(', ') : 'Все авто';
+    const filterSnapshot = {
+      ...currentFilters,
+      region,
+      condition
+    };
+
+    const newEntry = {
+      id: Date.now(),
+      query_text: queryText,
+      filters: filterSnapshot
+    };
+
+    setSearchHistory(prev => {
+      const filtered = prev.filter(p => p.query_text !== queryText);
+      const updated = [newEntry, ...filtered].slice(0, 8);
+      localStorage.setItem(cacheKey, JSON.stringify(updated));
+      return updated;
+    });
+
+    if (user) {
+      searchHistoryAPI.saveHistory(filterSnapshot, queryText).catch(e => {
+        console.error('Ошибка сохранения запроса на сервере:', e);
+      });
+    }
+  };
+
   const handleSearch = (e) => {
     if (e) e.preventDefault();
     fetchCars(1, filters, activeRegion, conditionTab);
+    saveSearchToHistory(filters, activeRegion, conditionTab);
+  };
+
+  // Применение сохраненного запроса из истории по клику на кнопку
+  const applyHistoryItem = (item) => {
+    const saved = item.filters || {};
+    const newFilters = {
+      brand: saved.brand || '',
+      model: saved.model || '',
+      price_from: saved.price_from || '',
+      price_to: saved.price_to || '',
+      year_from: saved.year_from || '',
+      year_to: saved.year_to || '',
+      mileage_from: saved.mileage_from || '',
+      mileage_to: saved.mileage_to || '',
+      engine_type: saved.engine_type || '',
+      transmission: saved.transmission || '',
+      drive: saved.drive || '',
+      sort: saved.sort || filters.sort || 'newest'
+    };
+    const newRegion = saved.region || 'Новосибирская область';
+    const newCondition = saved.condition || 'all';
+
+    setFilters(newFilters);
+    setActiveRegion(newRegion);
+    setConditionTab(newCondition);
+
+    fetchCars(1, newFilters, newRegion, newCondition);
+  };
+
+  // Очистка истории
+  const handleClearHistory = () => {
+    setSearchHistory([]);
+    localStorage.removeItem(cacheKey);
+    if (user) {
+      searchHistoryAPI.clearHistory().catch(() => {});
+    }
   };
 
   const handleReset = () => {
@@ -204,7 +329,7 @@ export default function CatalogPage() {
   const currentSortObj = SORT_OPTIONS.find(o => o.id === filters.sort) || SORT_OPTIONS[0];
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       
       {/* 1. Блок регионов в стиле Drom.ru */}
       <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -539,8 +664,34 @@ export default function CatalogPage() {
         </form>
       </div>
 
-      {/* 3. Заголовок секции результатов и ВЫПАДАЮЩИЙ СПИСОК СОРТИРОВКИ (в точности как на скрине) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
+      {/* 3. БЛОК ИСТОРИИ ЗАПРОСОВ ПОЛЬЗОВАТЕЛЯ (В ТОЧНОСТИ КАК НА СКРИНЕ DROM) */}
+      {searchHistory.length > 0 && (
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-0.5 no-scrollbar">
+          {searchHistory.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => applyHistoryItem(item)}
+              className="inline-flex items-center gap-2 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800/90 hover:border-slate-700 px-4 py-2 rounded-full text-xs font-medium transition cursor-pointer shadow-sm whitespace-nowrap active:scale-[0.98] group"
+              title="Применить этот сохранённый поиск"
+            >
+              <Search className="w-3.5 h-3.5 text-slate-400 group-hover:text-amber-400 transition-colors" />
+              <span>{item.query_text}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={handleClearHistory}
+            className="text-slate-400 hover:text-slate-600 text-xs px-2 py-1 transition whitespace-nowrap font-medium"
+            title="Очистить историю поиска"
+          >
+            Очистить
+          </button>
+        </div>
+      )}
+
+      {/* 4. Заголовок секции результатов и ВЫПАДАЮЩИЙ СПИСОК СОРТИРОВКИ */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
         <div>
           <h2 className="text-xl font-black text-slate-900 tracking-tight">
             Найдено объявлений: <span className="text-amber-600">{total}</span>
@@ -594,7 +745,7 @@ export default function CatalogPage() {
         </div>
       </div>
 
-      {/* 4. Вывод объявлений или состояния загрузки */}
+      {/* 5. Вывод объявлений или состояния загрузки */}
       {loading ? (
         <div className="flex flex-col items-center justify-center py-20 text-slate-400 space-y-3">
           <Loader2 className="w-9 h-9 animate-spin text-amber-500" />
@@ -629,7 +780,7 @@ export default function CatalogPage() {
         </div>
       )}
 
-      {/* 5. Пагинация */}
+      {/* 6. Пагинация */}
       {!loading && pages > 1 && (
         <div className="flex items-center justify-center gap-2 pt-6">
           <button

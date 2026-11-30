@@ -61,6 +61,15 @@ export const favoritesAPI = {
   removeFavorite: (carId) => apiRequest(`/favorites/${carId}`, { method: 'DELETE' })
 };
 
+export const searchHistoryAPI = {
+  getHistory: () => apiRequest('/search-history'),
+  saveHistory: (filters, queryText) => apiRequest('/search-history', {
+    method: 'POST',
+    body: JSON.stringify({ filters, query_text: queryText })
+  }),
+  clearHistory: () => apiRequest('/search-history', { method: 'DELETE' })
+};
+
 export const adminAPI = {
   getStats: () => apiRequest('/admin/stats'),
   getUsers: () => apiRequest('/admin/users'),
