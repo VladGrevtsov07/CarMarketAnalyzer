@@ -7,7 +7,7 @@ from sqlalchemy.orm import relationship
 from .database import Base
 
 
-# --- 1. Справочник ролей (3НФ для пользователей) ---
+# --- 1. Справочник ролей (3НФ) ---
 class Role(Base):
     __tablename__ = "roles"
 
@@ -33,12 +33,12 @@ class User(Base):
     search_history = relationship("SearchHistory", back_populates="user", cascade="all, delete-orphan")
 
 
-# --- 3. Справочник марок (3НФ: исключаем дубли марок) ---
+# --- 3. Справочник марок (3НФ) ---
 class Brand(Base):
     __tablename__ = "brands"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(100), unique=True, index=True, nullable=False)  # "Toyota", "BMW"
+    name = Column(String(100), unique=True, index=True, nullable=False)  # "Toyota", "Lada"
 
     models = relationship("CarModel", back_populates="brand", cascade="all, delete-orphan")
 
@@ -49,7 +49,7 @@ class CarModel(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     brand_id = Column(Integer, ForeignKey("brands.id"), nullable=False)
-    name = Column(String(100), index=True, nullable=False)  # "Camry", "Corolla"
+    name = Column(String(100), index=True, nullable=False)  # "Camry", "Vesta"
 
     brand = relationship("Brand", back_populates="models")
     cars = relationship("Car", back_populates="model_rel")
@@ -64,50 +64,105 @@ class City(Base):
     __tablename__ = "cities"
 
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String(100), unique=True, index=True, nullable=False)  # "Новосибирск", "Москва"
+    name = Column(String(100), unique=True, index=True, nullable=False)  # "Новосибирск"
     region = Column(String(100), index=True, nullable=True)             # "Новосибирская область"
 
     cars = relationship("Car", back_populates="city")
 
 
-# --- 6. Основная таблица автомобилей ---
+# --- 6. Справочник классифайдов-источников (3НФ) ---
+class Source(Base):
+    __tablename__ = "sources"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)  # "drom", "avito", "autoru"
+
+    cars = relationship("Car", back_populates="source_rel")
+
+
+# --- 7. Справочник типов двигателей / топлива (3НФ) ---
+class EngineType(Base):
+    __tablename__ = "engine_types"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)  # "бензин", "дизель", "гибрид", "электро"
+
+    cars = relationship("Car", back_populates="engine_type_rel")
+
+
+# --- 8. Справочник объемов двигателей (3НФ) ---
+class EngineVolume(Base):
+    __tablename__ = "engine_volumes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    volume = Column(Float, unique=True, nullable=False)  # 1.6, 2.0, 2.5
+
+    cars = relationship("Car", back_populates="engine_volume_rel")
+
+
+# --- 9. Справочник типов коробок передач (3НФ) ---
+class Transmission(Base):
+    __tablename__ = "transmissions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)  # "автомат", "механика", "вариатор", "робот"
+
+    cars = relationship("Car", back_populates="transmission_rel")
+
+
+# --- 10. Справочник типов привода (3НФ) ---
+class Drive(Base):
+    __tablename__ = "drives"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)  # "передний", "полный", "задний"
+
+    cars = relationship("Car", back_populates="drive_rel")
+
+
+# --- 11. Основная таблица автомобилей ---
 class Car(Base):
     __tablename__ = "cars"
 
     id = Column(Integer, primary_key=True, index=True)
-    source = Column(String(50), nullable=False)             # drom, avito, autoru
-    url = Column(String(1000), unique=True, nullable=False) # ссылка на объявление
+    url = Column(String(1000), unique=True, nullable=False)  # Ссылка на исходное объявление
 
+    # Внешние ключи справочников (3НФ)
     model_id = Column(Integer, ForeignKey("car_models.id"), nullable=False)
     city_id = Column(Integer, ForeignKey("cities.id"), nullable=True)
+    source_id = Column(Integer, ForeignKey("sources.id"), nullable=False)
+    engine_type_id = Column(Integer, ForeignKey("engine_types.id"), nullable=True)
+    engine_volume_id = Column(Integer, ForeignKey("engine_volumes.id"), nullable=True)
+    transmission_id = Column(Integer, ForeignKey("transmissions.id"), nullable=True)
+    drive_id = Column(Integer, ForeignKey("drives.id"), nullable=True)
 
     year = Column(Integer, index=True, nullable=False)      # Год выпуска
     price = Column(Integer, index=True, nullable=False)     # Цена в рублях
     mileage = Column(Integer, index=True, nullable=True)    # Пробег (км)
-    
-    engine_volume = Column(Float, nullable=True)            # 2.5
-    engine_type = Column(String(50), nullable=True)         # бензин, дизель, гибрид
-    transmission = Column(String(50), nullable=True)        # автомат, механика
-    drive = Column(String(50), nullable=True)               # передний, полный, задний
-    
     description = Column(Text, nullable=True)
 
-    # ML-заглушки (под будущее обучение)
+    # ML-заглушки
     predicted_price = Column(Integer, nullable=True)
-    price_deviation = Column(String(50), nullable=True)     # below_market, market, above_market
+    price_deviation = Column(String(50), nullable=True)
     wear_score = Column(Float, nullable=True)
 
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
-    # Связи
+    # Связи с сущностями
     model_rel = relationship("CarModel", back_populates="cars")
     city = relationship("City", back_populates="cars")
+    source_rel = relationship("Source", back_populates="cars")
+    engine_type_rel = relationship("EngineType", back_populates="cars")
+    engine_volume_rel = relationship("EngineVolume", back_populates="cars")
+    transmission_rel = relationship("Transmission", back_populates="cars")
+    drive_rel = relationship("Drive", back_populates="cars")
+
     photos = relationship("CarPhoto", back_populates="car", cascade="all, delete-orphan")
     favorites = relationship("Favorite", back_populates="car", cascade="all, delete-orphan")
 
 
-# --- 7. Фотографии автомобилей (1НФ: убрали JSON-массив) ---
+# --- 12. Фотографии автомобилей (1НФ) ---
 class CarPhoto(Base):
     __tablename__ = "car_photos"
 
@@ -119,7 +174,7 @@ class CarPhoto(Base):
     car = relationship("Car", back_populates="photos")
 
 
-# --- 8. Избранное ---
+# --- 13. Избранное ---
 class Favorite(Base):
     __tablename__ = "favorites"
 
@@ -136,13 +191,13 @@ class Favorite(Base):
     )
 
 
-# --- 9. История поисковых запросов ---
+# --- 14. История поисковых запросов ---
 class SearchHistory(Base):
     __tablename__ = "search_history"
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    query_text = Column(String(255), nullable=True)        # Текстовое описание поиска
+    query_text = Column(String(255), nullable=True)
     brand_name = Column(String(100), nullable=True)
     model_name = Column(String(100), nullable=True)
     year_from = Column(Integer, nullable=True)

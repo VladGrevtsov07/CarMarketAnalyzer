@@ -9,7 +9,10 @@ from playwright.async_api import async_playwright
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '../backend')))
 
 from app.database import SessionLocal
-from app.models import Brand, CarModel, City, Car, CarPhoto
+from app.models import (
+    Brand, CarModel, City, Car, CarPhoto,
+    Source, EngineType, EngineVolume, Transmission, Drive
+)
 
 
 # Маппинг слагов Дрома на официальные названия марок
@@ -20,6 +23,64 @@ BRAND_CONFIG = [
     {"slug": "hyundai", "name": "Hyundai", "target": 45},
     {"slug": "nissan", "name": "Nissan", "target": 45},
 ]
+
+
+def get_or_create_source(db, name: str = "drom") -> Source:
+    name_clean = name.strip().lower()
+    src = db.query(Source).filter(Source.name == name_clean).first()
+    if not src:
+        src = Source(name=name_clean)
+        db.add(src)
+        db.flush()
+    return src
+
+
+def get_or_create_engine_type(db, name: str) -> EngineType:
+    if not name:
+        return None
+    name_clean = name.strip().lower()
+    et = db.query(EngineType).filter(EngineType.name == name_clean).first()
+    if not et:
+        et = EngineType(name=name_clean)
+        db.add(et)
+        db.flush()
+    return et
+
+
+def get_or_create_engine_volume(db, volume: float) -> EngineVolume:
+    if not volume:
+        return None
+    vol_round = round(float(volume), 1)
+    ev = db.query(EngineVolume).filter(EngineVolume.volume == vol_round).first()
+    if not ev:
+        ev = EngineVolume(volume=vol_round)
+        db.add(ev)
+        db.flush()
+    return ev
+
+
+def get_or_create_transmission(db, name: str) -> Transmission:
+    if not name:
+        return None
+    name_clean = name.strip().lower()
+    tr = db.query(Transmission).filter(Transmission.name == name_clean).first()
+    if not tr:
+        tr = Transmission(name=name_clean)
+        db.add(tr)
+        db.flush()
+    return tr
+
+
+def get_or_create_drive(db, name: str) -> Drive:
+    if not name:
+        return None
+    name_clean = name.strip().lower()
+    dr = db.query(Drive).filter(Drive.name == name_clean).first()
+    if not dr:
+        dr = Drive(name=name_clean)
+        db.add(dr)
+        db.flush()
+    return dr
 
 
 def get_or_create_brand(db, name: str) -> Brand:
@@ -275,22 +336,27 @@ async def process_brand(context, brand_info, sem, db):
                 if existing_car:
                     return
 
-                # Модель и город
+                # Модель, город и характеристики в отдельных сущностях (3НФ)
                 model_obj = get_or_create_model(db, brand_obj.id, data["model"])
                 city_obj = get_or_create_city(db, data["city"], region="Новосибирская область")
+                source_obj = get_or_create_source(db, "drom")
+                engine_type_obj = get_or_create_engine_type(db, data["engine_type"])
+                engine_volume_obj = get_or_create_engine_volume(db, data["engine_volume"])
+                transmission_obj = get_or_create_transmission(db, data["transmission"])
+                drive_obj = get_or_create_drive(db, data["drive"])
 
                 car_entry = Car(
-                    source="drom",
                     url=data["url"],
                     model_id=model_obj.id,
                     city_id=city_obj.id,
+                    source_id=source_obj.id,
+                    engine_type_id=engine_type_obj.id if engine_type_obj else None,
+                    engine_volume_id=engine_volume_obj.id if engine_volume_obj else None,
+                    transmission_id=transmission_obj.id if transmission_obj else None,
+                    drive_id=drive_obj.id if drive_obj else None,
                     year=data["year"],
                     price=data["price"],
                     mileage=data["mileage"],
-                    engine_volume=data["engine_volume"],
-                    engine_type=data["engine_type"],
-                    transmission=data["transmission"],
-                    drive=data["drive"],
                     description=data["description"]
                 )
                 db.add(car_entry)

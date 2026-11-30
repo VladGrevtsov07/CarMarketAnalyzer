@@ -10,7 +10,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func
 
 from .database import get_db, engine, Base, SessionLocal
-from .models import Car, Brand, CarModel, City, CarPhoto, User, Role, Favorite, SearchHistory
+from .models import (
+    Car, Brand, CarModel, City, CarPhoto, User, Role, Favorite, SearchHistory,
+    Source, EngineType, EngineVolume, Transmission, Drive
+)
 from .schemas import UserRegister, UserLogin, TokenResponse, UserOut
 from .auth import hash_password, verify_password, create_access_token, require_user, get_current_user
 
@@ -27,7 +30,33 @@ async def lifespan(app: FastAPI):
                 Role(id=1, name="buyer"),
                 Role(id=2, name="admin")
             ])
-            db.commit()
+        if not db.query(Source).first():
+            db.add_all([
+                Source(name="drom"),
+                Source(name="avito"),
+                Source(name="autoru")
+            ])
+        if not db.query(EngineType).first():
+            db.add_all([
+                EngineType(name="бензин"),
+                EngineType(name="дизель"),
+                EngineType(name="гибрид"),
+                EngineType(name="электро")
+            ])
+        if not db.query(Transmission).first():
+            db.add_all([
+                Transmission(name="автомат"),
+                Transmission(name="механика"),
+                Transmission(name="вариатор"),
+                Transmission(name="робот")
+            ])
+        if not db.query(Drive).first():
+            db.add_all([
+                Drive(name="передний"),
+                Drive(name="полный"),
+                Drive(name="задний")
+            ])
+        db.commit()
         db.close()
     except Exception as e:
         print(f"Инициализация БД при запуске: {e}")
@@ -158,17 +187,17 @@ def get_favorite_cars(current_user: User = Depends(require_user), db: Session = 
 
         results.append({
             "id": c.id,
-            "source": c.source,
+            "source": c.source_rel.name if c.source_rel else "drom",
             "url": c.url,
             "brand": c.model_rel.brand.name if c.model_rel and c.model_rel.brand else "Toyota",
             "model": c.model_rel.name if c.model_rel else "Camry",
             "year": c.year,
             "price": c.price,
             "mileage": c.mileage,
-            "engine_volume": c.engine_volume,
-            "engine_type": c.engine_type,
-            "transmission": c.transmission,
-            "drive": c.drive,
+            "engine_volume": c.engine_volume_rel.volume if c.engine_volume_rel else None,
+            "engine_type": c.engine_type_rel.name if c.engine_type_rel else None,
+            "transmission": c.transmission_rel.name if c.transmission_rel else None,
+            "drive": c.drive_rel.name if c.drive_rel else None,
             "region": c.city.name if c.city else "Не указан",
             "photo": main_photo,
             "market_status": status_car
@@ -317,17 +346,25 @@ def get_catalog_filters(db: Session = Depends(get_db)):
         models_by_brand[brand_name].append(item)
         all_models.append(item)
 
-    # 3. Уникальные типы двигателя, КПП, привода из базы
+    # 3. Справочники типов двигателя, КПП, приводов, объемов и источников (3НФ)
     engine_types = [
-        r[0] for r in db.query(Car.engine_type).filter(Car.engine_type.isnot(None)).distinct().all()
+        r[0] for r in db.query(EngineType.name).distinct().all()
         if r[0]
     ]
     transmissions = [
-        r[0] for r in db.query(Car.transmission).filter(Car.transmission.isnot(None)).distinct().all()
+        r[0] for r in db.query(Transmission.name).distinct().all()
         if r[0]
     ]
     drives = [
-        r[0] for r in db.query(Car.drive).filter(Car.drive.isnot(None)).distinct().all()
+        r[0] for r in db.query(Drive.name).distinct().all()
+        if r[0]
+    ]
+    engine_volumes = [
+        r[0] for r in db.query(EngineVolume.volume).distinct().all()
+        if r[0]
+    ]
+    sources = [
+        r[0] for r in db.query(Source.name).distinct().all()
         if r[0]
     ]
 
@@ -351,6 +388,8 @@ def get_catalog_filters(db: Session = Depends(get_db)):
         "engine_types": sorted(engine_types),
         "transmissions": sorted(transmissions),
         "drives": sorted(drives),
+        "engine_volumes": sorted(engine_volumes),
+        "sources": sorted(sources),
         "cities": sorted(cities),
         "regions": sorted(regions),
         "stats": {
@@ -388,7 +427,12 @@ def get_cars(
         db.query(Car)
         .join(Car.model_rel)
         .join(CarModel.brand)
+        .join(Car.source_rel)
         .outerjoin(Car.city)
+        .outerjoin(Car.engine_type_rel)
+        .outerjoin(Car.engine_volume_rel)
+        .outerjoin(Car.transmission_rel)
+        .outerjoin(Car.drive_rel)
     )
 
     # Фильтры
@@ -409,11 +453,11 @@ def get_cars(
     if mileage_to is not None:
         query = query.filter(Car.mileage <= mileage_to)
     if engine_type and engine_type != "Все типы" and engine_type != "Любое":
-        query = query.filter(Car.engine_type.ilike(f"%{engine_type}%"))
+        query = query.filter(EngineType.name.ilike(f"%{engine_type}%"))
     if transmission and transmission != "Любая":
-        query = query.filter(Car.transmission.ilike(f"%{transmission}%"))
+        query = query.filter(Transmission.name.ilike(f"%{transmission}%"))
     if drive and drive != "Любой":
-        query = query.filter(Car.drive.ilike(f"%{drive}%"))
+        query = query.filter(Drive.name.ilike(f"%{drive}%"))
     
     # Фильтр по региону / городу
     if region and region != "Все регионы":
@@ -449,7 +493,7 @@ def get_cars(
     elif sort == "mileage_asc":
         query = query.order_by(Car.mileage.asc().nulls_last())
     elif sort == "engine_vol_desc":
-        query = query.order_by(Car.engine_volume.desc().nulls_last())
+        query = query.order_by(EngineVolume.volume.desc().nulls_last())
     else:
         query = query.order_by(Car.id.desc())
 
@@ -479,17 +523,17 @@ def get_cars(
 
         results.append({
             "id": c.id,
-            "source": c.source,
+            "source": c.source_rel.name if c.source_rel else "drom",
             "url": c.url,
             "brand": c.model_rel.brand.name if c.model_rel and c.model_rel.brand else "Toyota",
             "model": c.model_rel.name if c.model_rel else "Camry",
             "year": c.year,
             "price": c.price,
             "mileage": c.mileage,
-            "engine_volume": c.engine_volume,
-            "engine_type": c.engine_type,
-            "transmission": c.transmission,
-            "drive": c.drive,
+            "engine_volume": c.engine_volume_rel.volume if c.engine_volume_rel else None,
+            "engine_type": c.engine_type_rel.name if c.engine_type_rel else None,
+            "transmission": c.transmission_rel.name if c.transmission_rel else None,
+            "drive": c.drive_rel.name if c.drive_rel else None,
             "region": c.city.name if c.city else "Новосибирск",
             "photo": main_photo,
             "market_status": status_car
@@ -511,7 +555,12 @@ def get_car_detail(car_id: int, db: Session = Depends(get_db)):
             db.query(Car)
             .join(Car.model_rel)
             .join(CarModel.brand)
+            .join(Car.source_rel)
             .outerjoin(Car.city)
+            .outerjoin(Car.engine_type_rel)
+            .outerjoin(Car.engine_volume_rel)
+            .outerjoin(Car.transmission_rel)
+            .outerjoin(Car.drive_rel)
             .filter(Car.id == car_id)
             .first()
         )
@@ -538,17 +587,17 @@ def get_car_detail(car_id: int, db: Session = Depends(get_db)):
 
         return {
             "id": car.id,
-            "source": car.source,
+            "source": car.source_rel.name if car.source_rel else "drom",
             "url": car.url,
             "brand": car.model_rel.brand.name if car.model_rel and car.model_rel.brand else "Toyota",
             "model": car.model_rel.name if car.model_rel else "Camry",
             "year": car.year,
             "price": car.price,
             "mileage": car.mileage,
-            "engine_volume": car.engine_volume,
-            "engine_type": car.engine_type,
-            "transmission": car.transmission,
-            "drive": car.drive,
+            "engine_volume": car.engine_volume_rel.volume if car.engine_volume_rel else None,
+            "engine_type": car.engine_type_rel.name if car.engine_type_rel else None,
+            "transmission": car.transmission_rel.name if car.transmission_rel else None,
+            "drive": car.drive_rel.name if car.drive_rel else None,
             "region": car.city.name if car.city else "Не указан",
             "description": car.description or "Описание не указано",
             "photos": [p.photo_url for p in car.photos] if car.photos else [],
