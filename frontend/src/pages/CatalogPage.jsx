@@ -1,7 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { carsAPI } from '../api/client';
 import CarCard from '../components/CarCard';
-import { Search, RotateCcw, Loader2 } from 'lucide-react';
+import { Search, RotateCcw, Loader2, SlidersHorizontal, MapPin, ChevronDown, Check } from 'lucide-react';
+
+// Заготовки годов от 2026 до 1950
+const YEARS_PRESETS = [];
+for (let y = 2026; y >= 1950; y--) {
+  YEARS_PRESETS.push(y);
+}
+
+// Заготовки пробега
+const MILEAGE_PRESETS = [10000, 25000, 50000, 100000, 150000, 200000, 300000];
+
+// Регионы в шапке фильтра (как на Дроме)
+const REGION_CHIPS = [
+  { id: 'all', label: 'Все регионы', value: 'Все регионы' },
+  { id: 'nso', label: 'Новосибирская область', value: 'Новосибирская область' },
+  { id: 'nsk', label: 'Новосибирск', value: 'Новосибирск' },
+  { id: '100km', label: '+100 км', value: 'Новосибирская область' },
+  { id: '200km', label: '+200 км', value: 'Новосибирская область' },
+  { id: '500km', label: '+500 км', value: 'Все регионы' },
+  { id: '1000km', label: '+1000 км', value: 'Все регионы' },
+  { id: 'other', label: 'Другой город', value: 'other' },
+];
 
 export default function CatalogPage() {
   const [cars, setCars] = useState([]);
@@ -12,26 +33,82 @@ export default function CatalogPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
+  // Динамические опции из базы данных
+  const [filterOptions, setFilterOptions] = useState({
+    brands: [],
+    models_by_brand: {},
+    all_models: [],
+    engine_types: ['бензин', 'дизель', 'гибрид', 'электро'],
+    transmissions: ['автомат', 'механика', 'вариатор', 'робот'],
+    drives: ['передний', 'полный', 'задний'],
+    cities: ['Новосибирск'],
+    regions: ['Новосибирская область'],
+    stats: {}
+  });
+
+  // Верхние табы: 'all' | 'used' | 'new'
+  const [conditionTab, setConditionTab] = useState('all');
+
+  // Выбранный регион
+  const [activeRegion, setActiveRegion] = useState('Новосибирская область');
+  const [customCityModal, setCustomCityModal] = useState(false);
+  const [customCityInput, setCustomCityInput] = useState('');
+
   // Состояние фильтров
   const [filters, setFilters] = useState({
     brand: '',
     model: '',
+    price_from: '',
+    price_to: '',
     year_from: '',
     year_to: '',
-    price_to: '',
+    mileage_from: '',
     mileage_to: '',
-    region: ''
+    engine_type: '',
+    transmission: '',
+    drive: '',
+    sort: 'newest'
   });
 
-  const fetchCars = async (currentPage = 1, currentFilters = filters) => {
+  // Загружаем фильтры из базы
+  useEffect(() => {
+    async function loadFilterOptions() {
+      try {
+        const data = await carsAPI.getFilters();
+        setFilterOptions(data);
+      } catch (e) {
+        console.error('Ошибка загрузки фильтров:', e);
+      }
+    }
+    loadFilterOptions();
+  }, []);
+
+  // Доступные модели: если выбрана марка, берем ТОЛЬКО модели этой марки
+  const availableModels = useMemo(() => {
+    if (!filters.brand || filters.brand === 'Все марки') {
+      return filterOptions.all_models || [];
+    }
+    // Находим точное или нечувствительное совпадение по марке
+    const brandKey = Object.keys(filterOptions.models_by_brand || {}).find(
+      b => b.toLowerCase() === filters.brand.toLowerCase()
+    );
+    return brandKey ? filterOptions.models_by_brand[brandKey] : [];
+  }, [filters.brand, filterOptions]);
+
+  // Загрузка объявлений
+  const fetchCars = async (currentPage = 1, currentFilters = filters, currentRegion = activeRegion, currentCondition = conditionTab) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await carsAPI.getCars({
+      const queryParams = {
         page: currentPage,
-        limit: 9,
-        ...currentFilters
-      });
+        limit: 12,
+        ...currentFilters,
+        region: currentRegion !== 'Все регионы' ? currentRegion : undefined,
+        condition: currentCondition !== 'all' ? currentCondition : undefined
+      };
+
+      const data = await carsAPI.getCars(queryParams);
       setCars(data.items || []);
       setTotal(data.total || 0);
       setPages(data.pages || 1);
@@ -45,217 +122,498 @@ export default function CatalogPage() {
   };
 
   useEffect(() => {
-    fetchCars(1);
-  }, []);
+    fetchCars(1, filters, activeRegion, conditionTab);
+  }, [conditionTab, activeRegion, filters.sort]);
 
-  const handleFilterChange = (e) => {
-    const { id, value } = e.target;
-    setFilters(prev => ({ ...prev, [id]: value }));
+  const handleInputChange = (field, value) => {
+    setFilters(prev => {
+      const updated = { ...prev, [field]: value };
+      // Если поменялась марка, сбрасываем модель
+      if (field === 'brand' && prev.brand !== value) {
+        updated.model = '';
+      }
+      return updated;
+    });
   };
 
   const handleSearch = (e) => {
-    e.preventDefault();
-    fetchCars(1, filters);
+    if (e) e.preventDefault();
+    fetchCars(1, filters, activeRegion, conditionTab);
   };
 
   const handleReset = () => {
     const emptyFilters = {
       brand: '',
       model: '',
+      price_from: '',
+      price_to: '',
       year_from: '',
       year_to: '',
-      price_to: '',
+      mileage_from: '',
       mileage_to: '',
-      region: ''
+      engine_type: '',
+      transmission: '',
+      drive: '',
+      sort: 'newest'
     };
     setFilters(emptyFilters);
-    fetchCars(1, emptyFilters);
+    setActiveRegion('Новосибирская область');
+    setConditionTab('all');
+    fetchCars(1, emptyFilters, 'Новосибирская область', 'all');
+  };
+
+  const handleRegionClick = (chip) => {
+    if (chip.id === 'other') {
+      setCustomCityModal(true);
+      return;
+    }
+    setActiveRegion(chip.value);
+  };
+
+  const applyCustomCity = (e) => {
+    e.preventDefault();
+    if (customCityInput.trim()) {
+      setActiveRegion(customCityInput.trim());
+      setCustomCityModal(false);
+      setCustomCityInput('');
+    }
   };
 
   return (
     <div className="space-y-6">
       
-      {/* Верхний инфо-блок */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-black text-slate-900 uppercase tracking-tight">
-            Поиск и аналитика цен
-          </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Единая база объявлений с площадок Drom.ru, Авито и Auto.ru
-          </p>
-        </div>
-        {avgPrice > 0 && (
-          <div className="bg-white px-4 py-2 rounded-lg border border-slate-200 text-xs text-slate-600 shadow-sm inline-flex items-center">
-            <span>Средняя рыночная цена:</span>
-            <strong className="text-slate-900 font-extrabold text-sm ml-1.5">
-              {avgPrice.toLocaleString('ru-RU')} ₽
-            </strong>
-          </div>
-        )}
+      {/* 1. Блок регионов в стиле Drom.ru */}
+      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+        {REGION_CHIPS.map(chip => {
+          const isActive = activeRegion === chip.value;
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              onClick={() => handleRegionClick(chip)}
+              className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all duration-150 ${
+                isActive
+                  ? 'bg-amber-400 text-slate-950 shadow-sm font-bold ring-2 ring-amber-300'
+                  : 'bg-slate-800 text-slate-300 hover:bg-slate-700 hover:text-white'
+              }`}
+            >
+              {chip.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Панель фильтров */}
-      <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-        <form onSubmit={handleSearch} className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 text-xs">
+      {/* Модалка ввода другого города */}
+      {customCityModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
+          <div className="bg-slate-900 border border-slate-700 p-6 rounded-2xl w-full max-w-sm shadow-2xl">
+            <h3 className="text-white font-bold text-base mb-2">Укажите город или регион</h3>
+            <p className="text-slate-400 text-xs mb-4">Например: Бердск, Искитим, Омск или Новосибирск</p>
+            <form onSubmit={applyCustomCity} className="space-y-4">
+              <input
+                type="text"
+                autoFocus
+                placeholder="Название города..."
+                value={customCityInput}
+                onChange={(e) => setCustomCityInput(e.target.value)}
+                className="w-full bg-slate-800 border border-slate-700 text-white rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-amber-400"
+              />
+              <div className="flex gap-2 justify-end">
+                <button
+                  type="button"
+                  onClick={() => setCustomCityModal(false)}
+                  className="px-3 py-1.5 rounded-lg text-slate-300 hover:bg-slate-800 text-xs font-medium"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-amber-400 text-slate-950 rounded-lg text-xs font-bold hover:bg-amber-300"
+                >
+                  Применить
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Основная карточка поискового фильтра (Темный фирменный стиль Drom / АвтоРадар) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 md:p-6 shadow-xl text-white space-y-4">
+        
+        {/* Табы состояния: Все / С пробегом / Новые */}
+        <div className="flex items-center gap-6 border-b border-slate-800 pb-3 text-sm font-bold">
+          <button
+            type="button"
+            onClick={() => setConditionTab('all')}
+            className={`relative pb-3 transition-colors ${
+              conditionTab === 'all'
+                ? 'text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Все
+            {conditionTab === 'all' && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setConditionTab('used')}
+            className={`relative pb-3 transition-colors ${
+              conditionTab === 'used'
+                ? 'text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            С пробегом
+            {conditionTab === 'used' && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setConditionTab('new')}
+            className={`relative pb-3 transition-colors ${
+              conditionTab === 'new'
+                ? 'text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Новые
+            {conditionTab === 'new' && (
+              <span className="absolute bottom-0 left-0 right-0 h-0.5 bg-white rounded-full" />
+            )}
+          </button>
+
+          {/* Индикатор выбранного региона */}
+          <div className="ml-auto hidden md:flex items-center text-xs text-slate-400 gap-1.5 font-normal">
+            <MapPin className="w-3.5 h-3.5 text-amber-400" />
+            <span>Регион поиска:</span>
+            <span className="text-amber-400 font-semibold">{activeRegion}</span>
+          </div>
+        </div>
+
+        {/* Форма фильтров */}
+        <form onSubmit={handleSearch} className="space-y-3.5 text-xs">
           
-          <div>
-            <label className="block font-bold text-slate-600 mb-1">Марка</label>
-            <input
-              type="text"
-              id="brand"
-              value={filters.brand}
-              onChange={handleFilterChange}
-              placeholder="Toyota"
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 focus:border-slate-800 outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block font-bold text-slate-600 mb-1">Модель</label>
-            <input
-              type="text"
-              id="model"
-              value={filters.model}
-              onChange={handleFilterChange}
-              placeholder="Camry"
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 focus:border-slate-800 outline-none"
-            />
-          </div>
-
-          <div>
-            <label className="block font-bold text-slate-600 mb-1">Год от / до</label>
-            <div className="flex space-x-1">
-              <input
-                type="number"
-                id="year_from"
-                value={filters.year_from}
-                onChange={handleFilterChange}
-                placeholder="2005"
-                className="w-1/2 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 outline-none"
-              />
-              <input
-                type="number"
-                id="year_to"
-                value={filters.year_to}
-                onChange={handleFilterChange}
-                placeholder="2024"
-                className="w-1/2 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 outline-none"
-              />
+          {/* СТРОКА 1: Марка и Модель */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            
+            {/* Марка */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Марка</label>
+              <div className="relative">
+                <select
+                  value={filters.brand}
+                  onChange={(e) => handleInputChange('brand', e.target.value)}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9"
+                >
+                  <option value="">Все марки</option>
+                  {(filterOptions.brands || []).map(b => (
+                    <option key={b.id} value={b.name} className="bg-slate-900 text-white">
+                      {b.name} ({b.count})
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
             </div>
+
+            {/* Модель (Динамическая: фильтруется по выбранной марке) */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Модель</label>
+              <div className="relative">
+                <select
+                  value={filters.model}
+                  onChange={(e) => handleInputChange('model', e.target.value)}
+                  disabled={filters.brand && availableModels.length === 0}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <option value="">
+                    {filters.brand ? 'Все модели' : 'Все модели (или выберите марку)'}
+                  </option>
+                  {availableModels.map(m => (
+                    <option key={m.id} value={m.name} className="bg-slate-900 text-white">
+                      {m.name} {m.count ? `(${m.count})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Топливо (Тип двигателя) */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Двигатель / Топливо</label>
+              <div className="relative">
+                <select
+                  value={filters.engine_type}
+                  onChange={(e) => handleInputChange('engine_type', e.target.value)}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9"
+                >
+                  <option value="">Все типы</option>
+                  {(filterOptions.engine_types || []).map(et => (
+                    <option key={et} value={et} className="bg-slate-900 text-white">
+                      {et.charAt(0).toUpperCase() + et.slice(1)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
           </div>
 
-          <div>
-            <label className="block font-bold text-slate-600 mb-1">Цена до, ₽</label>
-            <input
-              type="number"
-              id="price_to"
-              value={filters.price_to}
-              onChange={handleFilterChange}
-              placeholder="2 500 000"
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 outline-none"
-            />
+          {/* СТРОКА 2: Цена, Год выпуска, Пробег */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+            
+            {/* Цена: от и до (ручной ввод) */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Цена, ₽</label>
+              <div className="grid grid-cols-2 bg-slate-800/90 border border-slate-700/80 rounded-xl overflow-hidden divide-x divide-slate-700/80">
+                <input
+                  type="number"
+                  placeholder="от"
+                  value={filters.price_from}
+                  onChange={(e) => handleInputChange('price_from', e.target.value)}
+                  className="w-full bg-transparent px-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:bg-slate-800 text-sm"
+                />
+                <input
+                  type="number"
+                  placeholder="до"
+                  value={filters.price_to}
+                  onChange={(e) => handleInputChange('price_to', e.target.value)}
+                  className="w-full bg-transparent px-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:bg-slate-800 text-sm"
+                />
+              </div>
+            </div>
+
+            {/* Год выпуска: от и до (заготовки с 1950 по 2026 + ручной ввод с datalist) */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Год выпуска</label>
+              <div className="grid grid-cols-2 bg-slate-800/90 border border-slate-700/80 rounded-xl overflow-hidden divide-x divide-slate-700/80">
+                <input
+                  list="years-from-list"
+                  type="number"
+                  placeholder="Год от"
+                  value={filters.year_from}
+                  onChange={(e) => handleInputChange('year_from', e.target.value)}
+                  className="w-full bg-transparent px-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:bg-slate-800 text-sm"
+                />
+                <datalist id="years-from-list">
+                  {YEARS_PRESETS.map(y => (
+                    <option key={`yf-${y}`} value={y} />
+                  ))}
+                </datalist>
+
+                <input
+                  list="years-to-list"
+                  type="number"
+                  placeholder="до"
+                  value={filters.year_to}
+                  onChange={(e) => handleInputChange('year_to', e.target.value)}
+                  className="w-full bg-transparent px-3 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:bg-slate-800 text-sm"
+                />
+                <datalist id="years-to-list">
+                  {YEARS_PRESETS.map(y => (
+                    <option key={`yt-${y}`} value={y} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            {/* Пробег: до, км (заготовки 10k, 25k, 50k, 100k, 150k, 200k + ручной ввод с datalist) */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Пробег до, км</label>
+              <div className="relative">
+                <input
+                  list="mileage-presets-list"
+                  type="number"
+                  placeholder="Например, 100000"
+                  value={filters.mileage_to}
+                  onChange={(e) => handleInputChange('mileage_to', e.target.value)}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-amber-400 text-sm"
+                />
+                <datalist id="mileage-presets-list">
+                  {MILEAGE_PRESETS.map(m => (
+                    <option key={m} value={m} label={`${m.toLocaleString('ru-RU')} км`} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
           </div>
 
-          <div>
-            <label className="block font-bold text-slate-600 mb-1">Пробег до, км</label>
-            <input
-              type="number"
-              id="mileage_to"
-              value={filters.mileage_to}
-              onChange={handleFilterChange}
-              placeholder="150 000"
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 outline-none"
-            />
+          {/* СТРОКА 3: КПП, Привод, Сортировка */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+            
+            {/* КПП */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Коробка передач (КПП)</label>
+              <div className="relative">
+                <select
+                  value={filters.transmission}
+                  onChange={(e) => handleInputChange('transmission', e.target.value)}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9"
+                >
+                  <option value="">Любая КПП</option>
+                  {(filterOptions.transmissions || []).map(tr => (
+                    <option key={tr} value={tr} className="bg-slate-900 text-white">
+                      {tr.charAt(0).toUpperCase() + tr.slice(1)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Привод */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Привод</label>
+              <div className="relative">
+                <select
+                  value={filters.drive}
+                  onChange={(e) => handleInputChange('drive', e.target.value)}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9"
+                >
+                  <option value="">Любой привод</option>
+                  {(filterOptions.drives || []).map(dr => (
+                    <option key={dr} value={dr} className="bg-slate-900 text-white">
+                      {dr.charAt(0).toUpperCase() + dr.slice(1)}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Сортировка */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Сортировать</label>
+              <div className="relative">
+                <select
+                  value={filters.sort}
+                  onChange={(e) => handleInputChange('sort', e.target.value)}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9"
+                >
+                  <option value="newest" className="bg-slate-900 text-white">По дате добавления</option>
+                  <option value="price_asc" className="bg-slate-900 text-white">Сначала дешевле</option>
+                  <option value="price_desc" className="bg-slate-900 text-white">Сначала дороже</option>
+                  <option value="year_desc" className="bg-slate-900 text-white">Сначала новее (по году)</option>
+                  <option value="mileage_asc" className="bg-slate-900 text-white">По наименьшему пробегу</option>
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
           </div>
 
-          <div>
-            <label className="block font-bold text-slate-600 mb-1">Город</label>
-            <input
-              type="text"
-              id="region"
-              value={filters.region}
-              onChange={handleFilterChange}
-              placeholder="Новосибирск"
-              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 outline-none"
-            />
-          </div>
-
-          {/* Кнопки управления поиском */}
-          <div className="col-span-2 md:col-span-4 lg:col-span-6 flex items-center justify-end space-x-2 pt-2 border-t border-slate-100 mt-1">
+          {/* НИЖНЯЯ ПАНЕЛЬ ДЕЙСТВИЙ */}
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-800/80">
             <button
               type="button"
               onClick={handleReset}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-4 py-2 rounded-lg transition text-xs flex items-center space-x-1"
+              className="inline-flex items-center gap-1.5 text-slate-400 hover:text-white transition-colors text-xs font-semibold px-2 py-1"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Сбросить</span>
+              <span>✕ Сбросить все</span>
             </button>
+
             <button
               type="submit"
-              className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-6 py-2 rounded-lg transition text-xs flex items-center space-x-1.5 shadow-sm"
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black px-7 py-3 rounded-xl transition-all shadow-lg shadow-amber-400/10 active:scale-[0.98] text-sm"
             >
-              <Search className="w-3.5 h-3.5 text-amber-400" />
-              <span>Показать объявления</span>
+              <Search className="w-4 h-4 stroke-[2.5]" />
+              <span>Показать {total > 0 ? `(${total.toLocaleString('ru-RU')} объявлений)` : ''}</span>
             </button>
           </div>
 
         </form>
       </div>
 
-      {/* Индикатор результатов */}
-      <div className="flex items-center justify-between text-sm font-bold text-slate-800">
+      {/* 3. Заголовок секции результатов и средняя цена */}
+      <div className="flex items-center justify-between pt-2">
         <div>
-          Найдено предложений: <span className="text-amber-600 font-black">{total}</span>
+          <h2 className="text-xl font-black text-slate-900 tracking-tight">
+            Найдено автомобилей: <span className="text-amber-600">{total}</span>
+          </h2>
+          {filters.brand && (
+            <p className="text-xs text-slate-500 mt-0.5">
+              Фильтр по марке: <span className="font-semibold text-slate-700">{filters.brand}</span>
+              {filters.model && <> / модель: <span className="font-semibold text-slate-700">{filters.model}</span></>}
+            </p>
+          )}
         </div>
+
+        {avgPrice > 0 && (
+          <div className="hidden sm:inline-flex items-center bg-white border border-slate-200 px-3.5 py-1.5 rounded-lg text-xs shadow-sm">
+            <span className="text-slate-500">Средняя цена:</span>
+            <span className="font-extrabold text-slate-900 ml-1.5">{avgPrice.toLocaleString('ru-RU')} ₽</span>
+          </div>
+        )}
       </div>
 
-      {/* Ошибки или Загрузка */}
+      {/* 4. Вывод объявлений или состояния загрузки */}
       {loading ? (
-        <div className="py-20 text-center text-slate-400">
-          <Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-slate-500" />
-          <p className="text-sm font-medium">Загрузка автомобилей...</p>
+        <div className="flex flex-col items-center justify-center py-20 text-slate-400 space-y-3">
+          <Loader2 className="w-9 h-9 animate-spin text-amber-500" />
+          <p className="text-sm font-semibold text-slate-600">Загрузка актуальных предложений...</p>
         </div>
       ) : error ? (
-        <div className="p-8 text-center text-rose-500 bg-white rounded-xl border border-rose-200">
-          <p className="font-bold">Ошибка загрузки: {error}</p>
+        <div className="bg-red-50 border border-red-200 p-5 rounded-xl text-red-700 text-sm">
+          Ошибка при загрузке: {error}
         </div>
       ) : cars.length === 0 ? (
-        <div className="py-16 text-center bg-white rounded-xl border border-slate-200 text-slate-500 font-medium">
-          Объявлений по заданным фильтрам не найдено
+        <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center max-w-md mx-auto space-y-3 shadow-sm">
+          <div className="w-12 h-12 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center mx-auto">
+            <Search className="w-6 h-6" />
+          </div>
+          <h3 className="text-slate-900 font-bold text-base">По вашему запросу ничего не найдено</h3>
+          <p className="text-slate-500 text-xs">
+            Попробуйте смягчить параметры поиска, изменить марку, регион или сбросить фильтры.
+          </p>
+          <button
+            type="button"
+            onClick={handleReset}
+            className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-bold transition-colors"
+          >
+            Сбросить фильтры
+          </button>
         </div>
       ) : (
-        <>
-          {/* Сетка автомобилей */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {cars.map(car => (
-              <CarCard key={car.id} car={car} />
-            ))}
-          </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {cars.map(car => (
+            <CarCard key={car.id} car={car} />
+          ))}
+        </div>
+      )}
 
-          {/* Пагинация */}
-          {pages > 1 && (
-            <div className="flex justify-center items-center space-x-2 pt-6">
-              <button
-                disabled={page <= 1}
-                onClick={() => fetchCars(page - 1)}
-                className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 transition"
-              >
-                Назад
-              </button>
-              <span className="text-xs text-slate-600 font-bold px-3">
-                Страница {page} из {pages}
-              </span>
-              <button
-                disabled={page >= pages}
-                onClick={() => fetchCars(page + 1)}
-                className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold hover:bg-slate-50 disabled:opacity-50 transition"
-              >
-                Вперед
-              </button>
-            </div>
-          )}
-        </>
+      {/* 5. Пагинация */}
+      {!loading && pages > 1 && (
+        <div className="flex items-center justify-center gap-2 pt-6">
+          <button
+            disabled={page <= 1}
+            onClick={() => fetchCars(page - 1, filters, activeRegion, conditionTab)}
+            className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-all"
+          >
+            ← Назад
+          </button>
+          
+          <span className="text-xs font-semibold text-slate-600 px-3 py-1 bg-slate-100 rounded-lg">
+            Страница {page} из {pages}
+          </span>
+
+          <button
+            disabled={page >= pages}
+            onClick={() => fetchCars(page + 1, filters, activeRegion, conditionTab)}
+            className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-all"
+          >
+            Вперёд →
+          </button>
+        </div>
       )}
 
     </div>

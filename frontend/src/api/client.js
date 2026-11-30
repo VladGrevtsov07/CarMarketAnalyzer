@@ -50,7 +50,8 @@ export const carsAPI = {
     });
     return apiRequest(`/cars?${searchParams.toString()}`);
   },
-  getCar: (id) => apiRequest(`/cars/${id}`)
+  getCar: (id) => apiRequest(`/cars/${id}`),
+  getFilters: () => apiRequest('/filters')
 };
 
 export const favoritesAPI = {

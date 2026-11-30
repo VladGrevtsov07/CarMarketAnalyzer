@@ -175,7 +175,86 @@ def get_favorite_cars(current_user: User = Depends(require_user), db: Session = 
     return {"total": len(results), "items": results}
 
 
-# --- КАТАЛОГ И ДЕТАЛКА ---
+# --- КАТАЛОГ И ФИЛЬТРЫ ---
+
+@app.get("/api/filters")
+def get_catalog_filters(db: Session = Depends(get_db)):
+    """Возвращает динамические опции фильтрации на основе реальных данных в БД"""
+    # 1. Доступные марки с количеством авто
+    brands_rows = (
+        db.query(Brand.id, Brand.name, func.count(Car.id).label("car_count"))
+        .join(CarModel, CarModel.brand_id == Brand.id)
+        .join(Car, Car.model_id == CarModel.id)
+        .group_by(Brand.id, Brand.name)
+        .order_by(Brand.name.asc())
+        .all()
+    )
+    brands = [{"id": b[0], "name": b[1], "count": b[2]} for b in brands_rows]
+
+    # 2. Модели, сгруппированные по маркам
+    models_rows = (
+        db.query(Brand.name.label("brand_name"), CarModel.id, CarModel.name, func.count(Car.id).label("car_count"))
+        .join(CarModel, CarModel.brand_id == Brand.id)
+        .join(Car, Car.model_id == CarModel.id)
+        .group_by(Brand.name, CarModel.id, CarModel.name)
+        .order_by(CarModel.name.asc())
+        .all()
+    )
+    models_by_brand = {}
+    all_models = []
+    for brand_name, m_id, m_name, count in models_rows:
+        if brand_name not in models_by_brand:
+            models_by_brand[brand_name] = []
+        item = {"id": m_id, "name": m_name, "count": count}
+        models_by_brand[brand_name].append(item)
+        all_models.append(item)
+
+    # 3. Уникальные типы двигателя, КПП, привода из базы
+    engine_types = [
+        r[0] for r in db.query(Car.engine_type).filter(Car.engine_type.isnot(None)).distinct().all()
+        if r[0]
+    ]
+    transmissions = [
+        r[0] for r in db.query(Car.transmission).filter(Car.transmission.isnot(None)).distinct().all()
+        if r[0]
+    ]
+    drives = [
+        r[0] for r in db.query(Car.drive).filter(Car.drive.isnot(None)).distinct().all()
+        if r[0]
+    ]
+
+    # 4. Города и регионы
+    cities = [r[0] for r in db.query(City.name).distinct().all() if r[0]]
+    regions = [r[0] for r in db.query(City.region).filter(City.region.isnot(None)).distinct().all() if r[0]]
+    if not regions:
+        regions = ["Новосибирская область"]
+
+    # 5. Статистика (мин/макс цен, пробега, года)
+    stats = db.query(
+        func.min(Car.price), func.max(Car.price),
+        func.min(Car.year), func.max(Car.year),
+        func.min(Car.mileage), func.max(Car.mileage)
+    ).first()
+
+    return {
+        "brands": brands,
+        "models_by_brand": models_by_brand,
+        "all_models": all_models,
+        "engine_types": sorted(engine_types),
+        "transmissions": sorted(transmissions),
+        "drives": sorted(drives),
+        "cities": sorted(cities),
+        "regions": sorted(regions),
+        "stats": {
+            "min_price": stats[0] or 100000,
+            "max_price": stats[1] or 10000000,
+            "min_year": stats[2] or 2014,
+            "max_year": stats[3] or 2026,
+            "min_mileage": stats[4] or 0,
+            "max_mileage": stats[5] or 350000
+        }
+    }
+
 
 @app.get("/api/cars")
 def get_cars(
@@ -185,8 +264,14 @@ def get_cars(
     year_to: Optional[int] = None,
     price_from: Optional[int] = None,
     price_to: Optional[int] = None,
+    mileage_from: Optional[int] = None,
     mileage_to: Optional[int] = None,
+    engine_type: Optional[str] = None,
+    transmission: Optional[str] = None,
+    drive: Optional[str] = None,
     region: Optional[str] = None,
+    condition: Optional[str] = None,  # 'all', 'used', 'new'
+    sort: Optional[str] = "newest",   # 'newest', 'price_asc', 'price_desc', 'year_desc', 'mileage_asc'
     page: int = Query(1, ge=1),
     limit: int = Query(12, ge=1, le=50),
     db: Session = Depends(get_db)
@@ -198,9 +283,10 @@ def get_cars(
         .outerjoin(Car.city)
     )
 
-    if brand:
+    # Фильтры
+    if brand and brand != "Все марки":
         query = query.filter(Brand.name.ilike(f"%{brand}%"))
-    if model:
+    if model and model != "Все модели":
         query = query.filter(CarModel.name.ilike(f"%{model}%"))
     if year_from:
         query = query.filter(Car.year >= year_from)
@@ -210,17 +296,57 @@ def get_cars(
         query = query.filter(Car.price >= price_from)
     if price_to:
         query = query.filter(Car.price <= price_to)
-    if mileage_to:
+    if mileage_from is not None and mileage_from > 0:
+        query = query.filter(Car.mileage >= mileage_from)
+    if mileage_to is not None:
         query = query.filter(Car.mileage <= mileage_to)
-    if region:
-        query = query.filter(City.name.ilike(f"%{region}%"))
+    if engine_type and engine_type != "Все типы" and engine_type != "Любое":
+        query = query.filter(Car.engine_type.ilike(f"%{engine_type}%"))
+    if transmission and transmission != "Любая":
+        query = query.filter(Car.transmission.ilike(f"%{transmission}%"))
+    if drive and drive != "Любой":
+        query = query.filter(Car.drive.ilike(f"%{drive}%"))
+    
+    # Фильтр по региону / городу
+    if region and region != "Все регионы":
+        if region == "Новосибирская область":
+            query = query.filter(
+                (City.region.ilike("%Новосибирск%")) |
+                (City.name.ilike("%Новосибирск%")) |
+                (City.name.ilike("%Бердск%")) |
+                (City.name.ilike("%Искитим%")) |
+                (City.name.ilike("%Обь%"))
+            )
+        else:
+            query = query.filter(
+                (City.name.ilike(f"%{region}%")) |
+                (City.region.ilike(f"%{region}%"))
+            )
+
+    # Фильтр состояния (Все / С пробегом / Новые)
+    if condition == "new":
+        query = query.filter((Car.mileage == 0) | (Car.mileage.is_(None)))
+    elif condition == "used":
+        query = query.filter(Car.mileage > 0)
+
+    # Сортировка
+    if sort == "price_asc":
+        query = query.order_by(Car.price.asc())
+    elif sort == "price_desc":
+        query = query.order_by(Car.price.desc())
+    elif sort == "year_desc":
+        query = query.order_by(Car.year.desc())
+    elif sort == "mileage_asc":
+        query = query.order_by(Car.mileage.asc().nulls_last())
+    else:
+        query = query.order_by(Car.id.desc())
 
     total = query.count()
 
     avg_res = db.query(func.avg(Car.price)).scalar()
     avg_price = float(avg_res) if avg_res is not None else 0.0
 
-    cars = query.order_by(Car.id.desc()).offset((page - 1) * limit).limit(limit).all()
+    cars = query.offset((page - 1) * limit).limit(limit).all()
 
     results = []
     for c in cars:
@@ -252,7 +378,7 @@ def get_cars(
             "engine_type": c.engine_type,
             "transmission": c.transmission,
             "drive": c.drive,
-            "region": c.city.name if c.city else "Не указан",
+            "region": c.city.name if c.city else "Новосибирск",
             "photo": main_photo,
             "market_status": status_car
         })
