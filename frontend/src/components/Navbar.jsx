@@ -39,7 +39,7 @@ export default function Navbar() {
           </Link>
 
           {/* Если администратор */}
-          {user?.role === 'admin' && (
+          {(user?.role === 'admin' || user?.is_admin) && (
             <Link
               to="/admin"
               className="bg-rose-600/90 hover:bg-rose-600 text-white px-3 py-1.5 rounded-lg transition flex items-center space-x-1.5 font-bold"
@@ -56,7 +56,7 @@ export default function Navbar() {
                 <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
                 <span className="font-medium text-slate-200">{user.email}</span>
                 <span className="bg-slate-700 text-amber-300 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase">
-                  {user.role === 'admin' ? 'Админ' : 'Покупатель'}
+                  {(user.role === 'admin' || user.is_admin) ? 'Админ' : 'Покупатель'}
                 </span>
               </div>
               <button

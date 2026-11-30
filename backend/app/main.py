@@ -1,5 +1,6 @@
 import os
 import json
+import asyncio
 from datetime import datetime
 from typing import List, Optional
 from contextlib import asynccontextmanager
@@ -16,6 +17,12 @@ from .models import (
 )
 from .schemas import UserRegister, UserLogin, TokenResponse, UserOut
 from .auth import hash_password, verify_password, create_access_token, require_user, get_current_user
+from .scraper_service import (
+    scraper_state, run_admin_scraper, stop_admin_scraper,
+    get_or_create_source, get_or_create_engine_type, get_or_create_engine_volume,
+    get_or_create_transmission, get_or_create_drive, get_or_create_brand,
+    get_or_create_model, get_or_create_city
+)
 
 
 # Автоматическая инициализация таблиц и дефолтных ролей при старте
@@ -30,6 +37,7 @@ async def lifespan(app: FastAPI):
                 Role(id=1, name="buyer"),
                 Role(id=2, name="admin")
             ])
+            db.flush()
         if not db.query(Source).first():
             db.add_all([
                 Source(name="drom"),
@@ -56,6 +64,25 @@ async def lifespan(app: FastAPI):
                 Drive(name="полный"),
                 Drive(name="задний")
             ])
+
+        # Создаем администратора по умолчанию, если его нет
+        admin_role = db.query(Role).filter(Role.name == "admin").first()
+        if not admin_role:
+            admin_role = Role(id=2, name="admin")
+            db.add(admin_role)
+            db.flush()
+
+        admin_user = db.query(User).filter(User.email == "admin@autoradar.ru").first()
+        if not admin_user:
+            admin_user = User(
+                email="admin@autoradar.ru",
+                hashed_password=hash_password("admin123"),
+                role_id=admin_role.id,
+                is_active=True
+            )
+            db.add(admin_user)
+            print("Создан системный администратор: admin@autoradar.ru / admin123")
+
         db.commit()
         db.close()
     except Exception as e:
@@ -99,7 +126,12 @@ def register(data: UserRegister, db: Session = Depends(get_db)):
     db.refresh(new_user)
 
     token = create_access_token({"sub": str(new_user.id)})
-    user_out = UserOut(id=new_user.id, email=new_user.email, role=new_user.role.name if new_user.role else "buyer")
+    user_out = UserOut(
+        id=new_user.id,
+        email=new_user.email,
+        role=new_user.role.name if new_user.role else "buyer",
+        is_admin=bool(new_user.role and new_user.role.name == "admin")
+    )
     return TokenResponse(access_token=token, token_type="bearer", user=user_out)
 
 
@@ -112,7 +144,12 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Неверный email или пароль")
 
     token = create_access_token({"sub": str(user.id)})
-    user_out = UserOut(id=user.id, email=user.email, role=user.role.name if user.role else "buyer")
+    user_out = UserOut(
+        id=user.id,
+        email=user.email,
+        role=user.role.name if user.role else "buyer",
+        is_admin=bool(user.role and user.role.name == "admin")
+    )
     return TokenResponse(access_token=token, token_type="bearer", user=user_out)
 
 
@@ -121,7 +158,8 @@ def get_me(current_user: User = Depends(require_user)):
     return UserOut(
         id=current_user.id,
         email=current_user.email,
-        role=current_user.role.name if current_user.role else "buyer"
+        role=current_user.role.name if current_user.role else "buyer",
+        is_admin=bool(current_user.role and current_user.role.name == "admin")
     )
 
 
@@ -664,6 +702,12 @@ def toggle_user_role(user_id: int, db: Session = Depends(get_db)):
 
 @app.get("/api/admin/logs")
 def get_admin_logs():
+    # Возвращаем живые логи фонового парсера, если есть, иначе системные события
+    if scraper_state["logs"]:
+        return [
+            {"time": l["time"], "title": l["message"], "desc": "Фоновый процесс сбора данных", "status": "info"}
+            for l in scraper_state["logs"][:20]
+        ]
     return [
         {"time": "18:40", "title": "Сбор Drom.ru завершен успешно", "desc": "Добавлено 10 новых карточек, обновлено: 4", "status": "success"},
         {"time": "17:15", "title": "Вход администратора в систему", "desc": "Пользователь admin@autoradar.ru (IP: 127.0.0.1)", "status": "info"},
@@ -672,10 +716,245 @@ def get_admin_logs():
     ]
 
 
+# --- CRUD АДМИНИСТРАТОРА ДЛЯ АВТОМОБИЛЕЙ ---
+
+@app.get("/api/admin/cars")
+def get_admin_cars(
+    page: int = Query(1, ge=1),
+    limit: int = Query(15, ge=1, le=100),
+    search: Optional[str] = None,
+    brand: Optional[str] = None,
+    db: Session = Depends(get_db)
+):
+    query = (
+        db.query(Car)
+        .join(Car.model_rel)
+        .join(CarModel.brand)
+        .outerjoin(Car.source_rel)
+        .outerjoin(Car.city)
+        .outerjoin(Car.engine_type_rel)
+        .outerjoin(Car.engine_volume_rel)
+        .outerjoin(Car.transmission_rel)
+        .outerjoin(Car.drive_rel)
+    )
+
+    if brand and brand != "Все марки":
+        query = query.filter(Brand.name.ilike(brand))
+
+    if search:
+        search_pattern = f"%{search.strip()}%"
+        query = query.filter(
+            (Brand.name.ilike(search_pattern)) |
+            (CarModel.name.ilike(search_pattern)) |
+            (City.name.ilike(search_pattern))
+        )
+
+    total = query.count()
+    cars = query.order_by(Car.id.desc()).offset((page - 1) * limit).limit(limit).all()
+
+    items = []
+    for c in cars:
+        main_photo = None
+        for p in c.photos:
+            if p.is_main:
+                main_photo = p.photo_url
+                break
+        if not main_photo and c.photos:
+            main_photo = c.photos[0].photo_url
+
+        b_name = c.model_rel.brand.name if c.model_rel and c.model_rel.brand else "Не указано"
+        m_name = c.model_rel.name if c.model_rel else "Не указано"
+
+        items.append({
+            "id": c.id,
+            "title": f"{b_name} {m_name}, {c.year} г.",
+            "brand": b_name,
+            "model": m_name,
+            "year": c.year,
+            "price": c.price,
+            "mileage": c.mileage,
+            "city": c.city.name if c.city else "Новосибирск",
+            "engine_type": c.engine_type_rel.name if c.engine_type_rel else "бензин",
+            "engine_volume": c.engine_volume_rel.volume if c.engine_volume_rel else None,
+            "transmission": c.transmission_rel.name if c.transmission_rel else "автомат",
+            "drive": c.drive_rel.name if c.drive_rel else "передний",
+            "description": c.description,
+            "url": c.url,
+            "source": c.source_rel.name if c.source_rel else "drom",
+            "photo": main_photo,
+            "photos_count": len(c.photos),
+            "created_at": c.created_at.strftime("%d.%m.%Y")
+        })
+
+    return {
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "items": items
+    }
+
+
+@app.post("/api/admin/cars")
+def create_admin_car(data: dict, db: Session = Depends(get_db)):
+    brand_name = data.get("brand", "Toyota").strip()
+    model_name = data.get("model", "Camry").strip()
+    city_name = data.get("city", "Новосибирск").strip()
+    region_name = data.get("region", "Новосибирская область").strip()
+
+    brand_obj = get_or_create_brand(db, brand_name)
+    model_obj = get_or_create_model(db, brand_obj.id, model_name)
+    city_obj = get_or_create_city(db, city_name, region=region_name)
+    source_obj = get_or_create_source(db, data.get("source", "drom"))
+    engine_type_obj = get_or_create_engine_type(db, data.get("engine_type"))
+    engine_volume_obj = get_or_create_engine_volume(db, data.get("engine_volume"))
+    transmission_obj = get_or_create_transmission(db, data.get("transmission"))
+    drive_obj = get_or_create_drive(db, data.get("drive"))
+
+    year = int(data.get("year", 2020))
+    price = int(data.get("price", 1000000))
+    mileage = int(data.get("mileage", 50000))
+
+    new_car = Car(
+        url=data.get("url") or f"https://auto.drom.ru/manual_created/{int(datetime.utcnow().timestamp())}.html",
+        model_id=model_obj.id,
+        city_id=city_obj.id,
+        source_id=source_obj.id,
+        engine_type_id=engine_type_obj.id if engine_type_obj else None,
+        engine_volume_id=engine_volume_obj.id if engine_volume_obj else None,
+        transmission_id=transmission_obj.id if transmission_obj else None,
+        drive_id=drive_obj.id if drive_obj else None,
+        year=year,
+        price=price,
+        mileage=mileage,
+        description=data.get("description", "Добавлено администратором вручную.")
+    )
+    db.add(new_car)
+    db.flush()
+
+    photo_url = data.get("photo_url") or data.get("photo")
+    if photo_url and photo_url.strip():
+        db.add(CarPhoto(car_id=new_car.id, photo_url=photo_url.strip(), is_main=True))
+
+    db.commit()
+    db.refresh(new_car)
+    return {"status": "success", "id": new_car.id, "message": "Объявление успешно создано"}
+
+
+@app.put("/api/admin/cars/{car_id}")
+def update_admin_car(car_id: int, data: dict, db: Session = Depends(get_db)):
+    car = db.query(Car).filter(Car.id == car_id).first()
+    if not car:
+        raise HTTPException(status_code=404, detail="Автомобиль не найден")
+
+    # Обновление марки и модели
+    if data.get("brand") and data.get("model"):
+        brand_obj = get_or_create_brand(db, data["brand"].strip())
+        model_obj = get_or_create_model(db, brand_obj.id, data["model"].strip())
+        car.model_id = model_obj.id
+
+    # Обновление города
+    if data.get("city"):
+        city_obj = get_or_create_city(db, data["city"].strip())
+        car.city_id = city_obj.id
+
+    # Обновление характеристик
+    if "engine_type" in data:
+        et = get_or_create_engine_type(db, data["engine_type"])
+        car.engine_type_id = et.id if et else None
+
+    if "engine_volume" in data:
+        ev = get_or_create_engine_volume(db, data["engine_volume"])
+        car.engine_volume_id = ev.id if ev else None
+
+    if "transmission" in data:
+        tr = get_or_create_transmission(db, data["transmission"])
+        car.transmission_id = tr.id if tr else None
+
+    if "drive" in data:
+        dr = get_or_create_drive(db, data["drive"])
+        car.drive_id = dr.id if dr else None
+
+    if "year" in data and data["year"]:
+        car.year = int(data["year"])
+    if "price" in data and data["price"]:
+        car.price = int(data["price"])
+    if "mileage" in data and data["mileage"] is not None:
+        car.mileage = int(data["mileage"])
+    if "description" in data:
+        car.description = data["description"]
+    if "url" in data and data["url"]:
+        car.url = data["url"]
+
+    # Обновление главного фото
+    photo_url = data.get("photo_url") or data.get("photo")
+    if photo_url and photo_url.strip():
+        main_p = db.query(CarPhoto).filter(CarPhoto.car_id == car.id, CarPhoto.is_main == True).first()
+        if main_p:
+            main_p.photo_url = photo_url.strip()
+        else:
+            db.add(CarPhoto(car_id=car.id, photo_url=photo_url.strip(), is_main=True))
+
+    db.commit()
+    return {"status": "success", "message": "Объявление успешно обновлено"}
+
+
+@app.delete("/api/admin/cars/{car_id}")
+def delete_admin_car(car_id: int, db: Session = Depends(get_db)):
+    car = db.query(Car).filter(Car.id == car_id).first()
+    if not car:
+        raise HTTPException(status_code=404, detail="Автомобиль не найден")
+
+    db.delete(car)
+    db.commit()
+    return {"status": "success", "message": "Объявление успешно удалено из базы данных"}
+
+
+# --- УПРАВЛЕНИЕ ПАРСЕРОМ ИЗ АДМИНКИ ---
+
+@app.get("/api/admin/scraper/status")
+def get_scraper_status():
+    return scraper_state
+
+
 @app.post("/api/admin/scraper/run")
 def trigger_scraper(data: dict):
-    source = data.get("source", "Drom.ru")
-    return {"status": "success", "message": f"Сбор данных для {source} успешно запущен в фоне"}
+    if scraper_state["is_running"]:
+        raise HTTPException(status_code=400, detail="Сбор данных уже выполняется в данный момент!")
+
+    brands = data.get("brands", ["Lada", "Toyota", "Kia", "Hyundai", "Nissan"])
+    if isinstance(brands, str):
+        brands = [b.strip() for b in brands.split(",") if b.strip()]
+    if not brands:
+        brands = ["Toyota"]
+
+    region = data.get("region", "Новосибирская область")
+    target_count = int(data.get("target_count", 15))
+    min_year = int(data.get("min_year", 2014))
+    model_filter = data.get("model")
+
+    # Запуск асинхронной задачи в event loop
+    asyncio.create_task(
+        run_admin_scraper(
+            brands=brands,
+            region_name=region,
+            target_count=target_count,
+            min_year=min_year,
+            model_filter=model_filter
+        )
+    )
+
+    return {
+        "status": "success",
+        "message": f"Сбор данных для {len(brands)} марок успешно запущен в фоновом режиме!"
+    }
+
+
+@app.post("/api/admin/scraper/stop")
+def stop_scraper():
+    success = stop_admin_scraper()
+    if success:
+        return {"status": "success", "message": "Процесс парсера останавливается..."}
+    return {"status": "info", "message": "Парсер сейчас не запущен"}
 
 
 # Раздача собранного React frontend (если собран в frontend/dist)

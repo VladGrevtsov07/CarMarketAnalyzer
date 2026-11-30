@@ -40,7 +40,11 @@ export default function AuthPage() {
 
     try {
       if (mode === 'login') {
-        await login(email.trim(), password);
+        const loggedUser = await login(email.trim(), password);
+        if (loggedUser?.is_admin || loggedUser?.role === 'admin') {
+          navigate('/admin');
+          return;
+        }
       } else {
         await register(email.trim(), password);
       }

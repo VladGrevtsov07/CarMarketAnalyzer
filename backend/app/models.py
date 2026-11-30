@@ -32,6 +32,10 @@ class User(Base):
     favorites = relationship("Favorite", back_populates="user", cascade="all, delete-orphan")
     search_history = relationship("SearchHistory", back_populates="user", cascade="all, delete-orphan")
 
+    @property
+    def is_admin(self) -> bool:
+        return bool(self.role and self.role.name == "admin")
+
 
 # --- 3. Справочник марок (3НФ) ---
 class Brand(Base):

@@ -75,8 +75,38 @@ export const adminAPI = {
   getUsers: () => apiRequest('/admin/users'),
   toggleUserRole: (userId) => apiRequest(`/admin/users/${userId}/role`, { method: 'POST' }),
   getLogs: () => apiRequest('/admin/logs'),
+  // CRUD для автомобилей
+  getCars: (params = {}) => {
+    const searchParams = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        searchParams.append(key, value);
+      }
+    });
+    return apiRequest(`/admin/cars?${searchParams.toString()}`);
+  },
+  createCar: (carData) => apiRequest('/admin/cars', {
+    method: 'POST',
+    body: JSON.stringify(carData)
+  }),
+  updateCar: (carId, carData) => apiRequest(`/admin/cars/${carId}`, {
+    method: 'PUT',
+    body: JSON.stringify(carData)
+  }),
+  deleteCar: (carId) => apiRequest(`/admin/cars/${carId}`, {
+    method: 'DELETE'
+  }),
+  // Фоновый парсер
   runScraper: (source) => apiRequest('/admin/scraper/run', {
     method: 'POST',
     body: JSON.stringify({ source })
+  }),
+  runCustomScraper: (params) => apiRequest('/admin/scraper/run', {
+    method: 'POST',
+    body: JSON.stringify(params)
+  }),
+  getScraperStatus: () => apiRequest('/admin/scraper/status'),
+  stopScraper: () => apiRequest('/admin/scraper/stop', {
+    method: 'POST'
   })
 };
