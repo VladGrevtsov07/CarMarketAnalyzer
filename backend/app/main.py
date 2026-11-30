@@ -336,8 +336,12 @@ def get_cars(
         query = query.order_by(Car.price.desc())
     elif sort == "year_desc":
         query = query.order_by(Car.year.desc())
+    elif sort == "year_asc":
+        query = query.order_by(Car.year.asc())
     elif sort == "mileage_asc":
         query = query.order_by(Car.mileage.asc().nulls_last())
+    elif sort == "engine_vol_desc":
+        query = query.order_by(Car.engine_volume.desc().nulls_last())
     else:
         query = query.order_by(Car.id.desc())
 

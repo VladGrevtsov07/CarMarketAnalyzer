@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { carsAPI } from '../api/client';
 import CarCard from '../components/CarCard';
-import { Search, RotateCcw, Loader2, SlidersHorizontal, MapPin, ChevronDown, Check } from 'lucide-react';
+import { Search, RotateCcw, Loader2, MapPin, ChevronDown, Check } from 'lucide-react';
 
 // Заготовки годов от 2026 до 1950
 const YEARS_PRESETS = [];
@@ -11,6 +11,17 @@ for (let y = 2026; y >= 1950; y--) {
 
 // Заготовки пробега
 const MILEAGE_PRESETS = [10000, 25000, 50000, 100000, 150000, 200000, 300000];
+
+// Опции сортировки в точности по стилю Дрома (без бейджей цен)
+const SORT_OPTIONS = [
+  { id: 'newest', label: 'по актуальности', buttonLabel: 'Сначала по актуальности' },
+  { id: 'price_asc', label: 'с низкой ценой', buttonLabel: 'С низкой ценой' },
+  { id: 'price_desc', label: 'с высокой ценой', buttonLabel: 'С высокой ценой' },
+  { id: 'year_desc', label: 'свежий год выпуска', buttonLabel: 'Свежий год выпуска' },
+  { id: 'year_asc', label: 'старый год выпуска', buttonLabel: 'Старый год выпуска' },
+  { id: 'mileage_asc', label: 'с маленьким пробегом', buttonLabel: 'С маленьким пробегом' },
+  { id: 'engine_vol_desc', label: 'с большим объемом двигателя', buttonLabel: 'С большим объемом двигателя' },
+];
 
 // Регионы в шапке фильтра (как на Дроме)
 const REGION_CHIPS = [
@@ -29,9 +40,12 @@ export default function CatalogPage() {
   const [total, setTotal] = useState(0);
   const [pages, setPages] = useState(1);
   const [page, setPage] = useState(1);
-  const [avgPrice, setAvgPrice] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  // Выпадающий список сортировки (как на скрине)
+  const [sortOpen, setSortOpen] = useState(false);
+  const sortRef = useRef(null);
 
   // Динамические опции из базы данных
   const [filterOptions, setFilterOptions] = useState({
@@ -70,6 +84,17 @@ export default function CatalogPage() {
     sort: 'newest'
   });
 
+  // Закрытие выпадающего списка сортировки при клике вне его
+  useEffect(() => {
+    function handleClickOutside(event) {
+      if (sortRef.current && !sortRef.current.contains(event.target)) {
+        setSortOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   // Загружаем фильтры из базы
   useEffect(() => {
     async function loadFilterOptions() {
@@ -88,7 +113,6 @@ export default function CatalogPage() {
     if (!filters.brand || filters.brand === 'Все марки') {
       return filterOptions.all_models || [];
     }
-    // Находим точное или нечувствительное совпадение по марке
     const brandKey = Object.keys(filterOptions.models_by_brand || {}).find(
       b => b.toLowerCase() === filters.brand.toLowerCase()
     );
@@ -113,7 +137,6 @@ export default function CatalogPage() {
       setTotal(data.total || 0);
       setPages(data.pages || 1);
       setPage(data.page || 1);
-      setAvgPrice(data.avg_price || 0);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -128,7 +151,6 @@ export default function CatalogPage() {
   const handleInputChange = (field, value) => {
     setFilters(prev => {
       const updated = { ...prev, [field]: value };
-      // Если поменялась марка, сбрасываем модель
       if (field === 'brand' && prev.brand !== value) {
         updated.model = '';
       }
@@ -178,6 +200,8 @@ export default function CatalogPage() {
       setCustomCityInput('');
     }
   };
+
+  const currentSortObj = SORT_OPTIONS.find(o => o.id === filters.sort) || SORT_OPTIONS[0];
 
   return (
     <div className="space-y-6">
@@ -238,7 +262,7 @@ export default function CatalogPage() {
         </div>
       )}
 
-      {/* 2. Основная карточка поискового фильтра (Темный фирменный стиль Drom / АвтоРадар) */}
+      {/* 2. Основная карточка поискового фильтра */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 md:p-6 shadow-xl text-white space-y-4">
         
         {/* Табы состояния: Все / С пробегом / Новые */}
@@ -291,7 +315,7 @@ export default function CatalogPage() {
           {/* Индикатор выбранного региона */}
           <div className="ml-auto hidden md:flex items-center text-xs text-slate-400 gap-1.5 font-normal">
             <MapPin className="w-3.5 h-3.5 text-amber-400" />
-            <span>Регион поиска:</span>
+            <span>Регион:</span>
             <span className="text-amber-400 font-semibold">{activeRegion}</span>
           </div>
         </div>
@@ -299,7 +323,7 @@ export default function CatalogPage() {
         {/* Форма фильтров */}
         <form onSubmit={handleSearch} className="space-y-3.5 text-xs">
           
-          {/* СТРОКА 1: Марка и Модель */}
+          {/* СТРОКА 1: Марка, Модель, Топливо */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             
             {/* Марка */}
@@ -447,8 +471,8 @@ export default function CatalogPage() {
 
           </div>
 
-          {/* СТРОКА 3: КПП, Привод, Сортировка */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+          {/* СТРОКА 3: КПП и Привод */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
             
             {/* КПП */}
             <div className="space-y-1">
@@ -490,25 +514,6 @@ export default function CatalogPage() {
               </div>
             </div>
 
-            {/* Сортировка */}
-            <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Сортировать</label>
-              <div className="relative">
-                <select
-                  value={filters.sort}
-                  onChange={(e) => handleInputChange('sort', e.target.value)}
-                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9"
-                >
-                  <option value="newest" className="bg-slate-900 text-white">По дате добавления</option>
-                  <option value="price_asc" className="bg-slate-900 text-white">Сначала дешевле</option>
-                  <option value="price_desc" className="bg-slate-900 text-white">Сначала дороже</option>
-                  <option value="year_desc" className="bg-slate-900 text-white">Сначала новее (по году)</option>
-                  <option value="mileage_asc" className="bg-slate-900 text-white">По наименьшему пробегу</option>
-                </select>
-                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
-              </div>
-            </div>
-
           </div>
 
           {/* НИЖНЯЯ ПАНЕЛЬ ДЕЙСТВИЙ */}
@@ -534,11 +539,11 @@ export default function CatalogPage() {
         </form>
       </div>
 
-      {/* 3. Заголовок секции результатов и средняя цена */}
-      <div className="flex items-center justify-between pt-2">
+      {/* 3. Заголовок секции результатов и ВЫПАДАЮЩИЙ СПИСОК СОРТИРОВКИ (в точности как на скрине) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
         <div>
           <h2 className="text-xl font-black text-slate-900 tracking-tight">
-            Найдено автомобилей: <span className="text-amber-600">{total}</span>
+            Найдено объявлений: <span className="text-amber-600">{total}</span>
           </h2>
           {filters.brand && (
             <p className="text-xs text-slate-500 mt-0.5">
@@ -548,12 +553,45 @@ export default function CatalogPage() {
           )}
         </div>
 
-        {avgPrice > 0 && (
-          <div className="hidden sm:inline-flex items-center bg-white border border-slate-200 px-3.5 py-1.5 rounded-lg text-xs shadow-sm">
-            <span className="text-slate-500">Средняя цена:</span>
-            <span className="font-extrabold text-slate-900 ml-1.5">{avgPrice.toLocaleString('ru-RU')} ₽</span>
-          </div>
-        )}
+        {/* Интерактивный выпадающий список сортировки со скриншота */}
+        <div className="relative" ref={sortRef}>
+          <button
+            type="button"
+            onClick={() => setSortOpen(!sortOpen)}
+            className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-full text-xs font-medium inline-flex items-center gap-2 border border-slate-700/80 transition shadow-sm"
+          >
+            <span>{currentSortObj.buttonLabel}</span>
+            <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${sortOpen ? 'rotate-180' : ''}`} />
+          </button>
+
+          {sortOpen && (
+            <div className="absolute right-0 top-full mt-2 w-64 bg-slate-900 border border-slate-800 text-white rounded-2xl p-2 shadow-2xl z-40 space-y-0.5">
+              {SORT_OPTIONS.map(opt => {
+                const isSelected = filters.sort === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      handleInputChange('sort', opt.id);
+                      setSortOpen(false);
+                    }}
+                    className={`w-full text-left px-3 py-2 rounded-xl text-xs flex items-center gap-2 transition ${
+                      isSelected
+                        ? 'bg-slate-800 text-white font-bold'
+                        : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                    }`}
+                  >
+                    <span className="w-4 flex items-center justify-center">
+                      {isSelected && <Check className="w-3.5 h-3.5 text-white stroke-[2.5]" />}
+                    </span>
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 4. Вывод объявлений или состояния загрузки */}

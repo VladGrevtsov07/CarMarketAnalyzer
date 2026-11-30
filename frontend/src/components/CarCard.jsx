@@ -19,28 +19,6 @@ export default function CarCard({ car }) {
     }
   };
 
-  // Бейджи выгоды
-  let badgeEl = null;
-  if (car.market_status === 'below_market') {
-    badgeEl = (
-      <span className="bg-emerald-600 text-white text-[11px] font-bold px-2 py-0.5 rounded shadow-sm">
-        Хорошая цена
-      </span>
-    );
-  } else if (car.market_status === 'above_market') {
-    badgeEl = (
-      <span className="bg-rose-600 text-white text-[11px] font-bold px-2 py-0.5 rounded shadow-sm">
-        Выше рынка
-      </span>
-    );
-  } else {
-    badgeEl = (
-      <span className="bg-slate-700 text-white text-[11px] font-bold px-2 py-0.5 rounded shadow-sm">
-        Рыночная цена
-      </span>
-    );
-  }
-
   return (
     <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm hover:shadow-md transition flex flex-col group">
       
@@ -54,11 +32,6 @@ export default function CarCard({ car }) {
             loading="lazy"
           />
         </Link>
-
-        {/* Статус цены */}
-        <div className="absolute top-2.5 left-2.5">
-          {badgeEl}
-        </div>
 
         {/* Источник */}
         <span className="absolute top-2.5 right-11 bg-slate-900/80 text-white text-[10px] font-extrabold px-1.5 py-0.5 rounded uppercase">
