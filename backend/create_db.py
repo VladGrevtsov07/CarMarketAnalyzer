@@ -1,8 +1,9 @@
 from app.database import engine, Base, SessionLocal
 from app.auth import hash_password
 from app.models import (
-    Role, User, Brand, CarModel, City,
+    Role, User, Brand, CarModel, Generation, City,
     Source, EngineType, EngineVolume, Transmission, Drive,
+    Color, SteeringWheel,
     Car, CarPhoto, Favorite, SearchHistory
 )
 
@@ -51,6 +52,13 @@ def init_db():
             Drive(name="передний"),
             Drive(name="полный"),
             Drive(name="задний")
+        ])
+
+    # 5.1 Справочник руля
+    if not db.query(SteeringWheel).first():
+        db.add_all([
+            SteeringWheel(name="левый"),
+            SteeringWheel(name="правый")
         ])
 
     # 6. Учётная запись администратора

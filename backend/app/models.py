@@ -56,10 +56,27 @@ class CarModel(Base):
     name = Column(String(100), index=True, nullable=False)  # "Camry", "Vesta"
 
     brand = relationship("Brand", back_populates="models")
+    generations = relationship("Generation", back_populates="model", cascade="all, delete-orphan")
     cars = relationship("Car", back_populates="model_rel")
 
     __table_args__ = (
         UniqueConstraint('brand_id', 'name', name='uq_brand_model'),
+    )
+
+
+# --- 4.1 Справочник поколений (3НФ: поколение зависит от модели) ---
+class Generation(Base):
+    __tablename__ = "generations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    model_id = Column(Integer, ForeignKey("car_models.id"), nullable=False)
+    name = Column(String(150), index=True, nullable=False)  # "2 поколение", "XV70"
+
+    model = relationship("CarModel", back_populates="generations")
+    cars = relationship("Car", back_populates="generation_rel")
+
+    __table_args__ = (
+        UniqueConstraint('model_id', 'name', name='uq_model_generation'),
     )
 
 
@@ -124,6 +141,26 @@ class Drive(Base):
     cars = relationship("Car", back_populates="drive_rel")
 
 
+# --- 10.1 Справочник цветов (3НФ) ---
+class Color(Base):
+    __tablename__ = "colors"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)  # "черный", "белый", "серый"
+
+    cars = relationship("Car", back_populates="color_rel")
+
+
+# --- 10.2 Справочник расположения руля (3НФ) ---
+class SteeringWheel(Base):
+    __tablename__ = "steering_wheels"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)  # "левый", "правый"
+
+    cars = relationship("Car", back_populates="steering_wheel_rel")
+
+
 # --- 11. Основная таблица автомобилей ---
 class Car(Base):
     __tablename__ = "cars"
@@ -133,16 +170,23 @@ class Car(Base):
 
     # Внешние ключи справочников (3НФ)
     model_id = Column(Integer, ForeignKey("car_models.id"), nullable=False)
+    generation_id = Column(Integer, ForeignKey("generations.id"), nullable=True)
     city_id = Column(Integer, ForeignKey("cities.id"), nullable=True)
     source_id = Column(Integer, ForeignKey("sources.id"), nullable=False)
     engine_type_id = Column(Integer, ForeignKey("engine_types.id"), nullable=True)
     engine_volume_id = Column(Integer, ForeignKey("engine_volumes.id"), nullable=True)
     transmission_id = Column(Integer, ForeignKey("transmissions.id"), nullable=True)
     drive_id = Column(Integer, ForeignKey("drives.id"), nullable=True)
+    color_id = Column(Integer, ForeignKey("colors.id"), nullable=True)
+    steering_wheel_id = Column(Integer, ForeignKey("steering_wheels.id"), nullable=True)
 
     year = Column(Integer, index=True, nullable=False)      # Год выпуска
     price = Column(Integer, index=True, nullable=False)     # Цена в рублях
     mileage = Column(Integer, index=True, nullable=True)    # Пробег (км)
+    power_hp = Column(Integer, nullable=True)               # Мощность (л.с.)
+    owners_count = Column(Integer, nullable=True)           # Количество владельцев
+    trim = Column(String(255), nullable=True)               # Комплектация
+    is_sold = Column(Boolean, default=False, nullable=False) # Статус: продан / в продаже
     description = Column(Text, nullable=True)
 
     # ML-заглушки
@@ -155,12 +199,15 @@ class Car(Base):
 
     # Связи с сущностями
     model_rel = relationship("CarModel", back_populates="cars")
+    generation_rel = relationship("Generation", back_populates="cars")
     city = relationship("City", back_populates="cars")
     source_rel = relationship("Source", back_populates="cars")
     engine_type_rel = relationship("EngineType", back_populates="cars")
     engine_volume_rel = relationship("EngineVolume", back_populates="cars")
     transmission_rel = relationship("Transmission", back_populates="cars")
     drive_rel = relationship("Drive", back_populates="cars")
+    color_rel = relationship("Color", back_populates="cars")
+    steering_wheel_rel = relationship("SteeringWheel", back_populates="cars")
 
     photos = relationship("CarPhoto", back_populates="car", cascade="all, delete-orphan")
     favorites = relationship("Favorite", back_populates="car", cascade="all, delete-orphan")

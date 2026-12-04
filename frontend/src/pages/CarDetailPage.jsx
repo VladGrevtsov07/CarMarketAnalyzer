@@ -121,6 +121,11 @@ export default function CarDetailPage() {
             <span className="bg-slate-900 text-white text-[10px] font-black uppercase px-2 py-0.5 rounded tracking-wider">
               {car.source}
             </span>
+            {car.is_sold && (
+              <span className="bg-rose-600 text-white text-[10px] font-black uppercase px-2 py-0.5 rounded tracking-wider">
+                ПРОДАН
+              </span>
+            )}
             <span className="text-xs text-slate-400">Обновлено: {car.created_at}</span>
           </div>
           <h1 className="text-2xl md:text-3xl font-black text-slate-900">
@@ -204,17 +209,17 @@ export default function CarDetailPage() {
                 <span className="font-bold text-slate-800">{car.year}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-slate-50">
-                <span className="text-slate-400">Пробег</span>
-                <span className="font-bold text-slate-800">
-                  {car.mileage ? `${car.mileage.toLocaleString('ru-RU')} км` : 'Не указан'}
-                </span>
-              </div>
-              <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-slate-400">Двигатель</span>
                 <span className="font-bold text-slate-800">
-                  {car.engine_volume ? `${car.engine_volume} л` : '-'} / {car.engine_type || 'бензин'}
+                  {car.engine_type || 'бензин'}{car.engine_volume ? `, ${car.engine_volume} л` : ''}
                 </span>
               </div>
+              {car.power_hp && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400">Мощность</span>
+                  <span className="font-bold text-slate-800">{car.power_hp} л.с.</span>
+                </div>
+              )}
               <div className="flex justify-between py-1 border-b border-slate-50">
                 <span className="text-slate-400">Коробка передач</span>
                 <span className="font-bold text-slate-800">{car.transmission || 'автомат'}</span>
@@ -223,6 +228,42 @@ export default function CarDetailPage() {
                 <span className="text-slate-400">Привод</span>
                 <span className="font-bold text-slate-800">{car.drive || 'передний'}</span>
               </div>
+              {car.color && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400">Цвет</span>
+                  <span className="font-bold text-slate-800">{car.color}</span>
+                </div>
+              )}
+              <div className="flex justify-between py-1 border-b border-slate-50">
+                <span className="text-slate-400">Пробег</span>
+                <span className="font-bold text-slate-800">
+                  {car.mileage ? `${car.mileage.toLocaleString('ru-RU')} км` : 'Новый / Без пробега'}
+                </span>
+              </div>
+              {car.owners_count && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400">Владельцы</span>
+                  <span className="font-bold text-slate-800">{car.owners_count}</span>
+                </div>
+              )}
+              {car.steering_wheel && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400">Руль</span>
+                  <span className="font-bold text-slate-800">{car.steering_wheel}</span>
+                </div>
+              )}
+              {car.generation && (
+                <div className="flex justify-between py-1 border-b border-slate-50">
+                  <span className="text-slate-400">Поколение</span>
+                  <span className="font-bold text-slate-800 text-right">{car.generation}</span>
+                </div>
+              )}
+              {car.trim && (
+                <div className="flex justify-between py-1 border-b border-slate-50 gap-2">
+                  <span className="text-slate-400 flex-shrink-0">Комплектация</span>
+                  <span className="font-bold text-slate-800 text-right">{car.trim}</span>
+                </div>
+              )}
             </div>
 
             {/* Действия */}

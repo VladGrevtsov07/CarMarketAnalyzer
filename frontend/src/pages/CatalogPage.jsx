@@ -58,6 +58,7 @@ export default function CatalogPage() {
     brands: [],
     models_by_brand: {},
     all_models: [],
+    generations_by_model: {},
     engine_types: ['бензин', 'дизель', 'гибрид', 'электро'],
     transmissions: ['автомат', 'механика', 'вариатор', 'робот'],
     drives: ['передний', 'полный', 'задний'],
@@ -78,6 +79,7 @@ export default function CatalogPage() {
   const [filters, setFilters] = useState({
     brand: '',
     model: '',
+    generation: '',
     price_from: '',
     price_to: '',
     year_from: '',
@@ -87,6 +89,7 @@ export default function CatalogPage() {
     engine_type: '',
     transmission: '',
     drive: '',
+    only_unsold: false,
     sort: 'newest'
   });
 
@@ -151,6 +154,24 @@ export default function CatalogPage() {
     return brandKey ? filterOptions.models_by_brand[brandKey] : [];
   }, [filters.brand, filterOptions]);
 
+  // Доступные поколения: если выбрана модель, берем поколения этой модели
+  const availableGenerations = useMemo(() => {
+    if (!filters.model || filters.model === 'Все модели') {
+      return [];
+    }
+    const gensMap = filterOptions.generations_by_model || {};
+    const matched = [];
+    Object.entries(gensMap).forEach(([key, list]) => {
+      const [bName, mName] = key.split('::');
+      const brandMatch = !filters.brand || bName.toLowerCase() === filters.brand.toLowerCase();
+      const modelMatch = mName.toLowerCase() === filters.model.toLowerCase();
+      if (brandMatch && modelMatch) {
+        list.forEach(item => matched.push(item));
+      }
+    });
+    return matched;
+  }, [filters.brand, filters.model, filterOptions]);
+
   // Загрузка объявлений
   const fetchCars = async (currentPage = 1, currentFilters = filters, currentRegion = activeRegion, currentCondition = conditionTab) => {
     setLoading(true);
@@ -160,6 +181,7 @@ export default function CatalogPage() {
         page: currentPage,
         limit: 12,
         ...currentFilters,
+        only_unsold: currentFilters.only_unsold ? 'true' : undefined,
         region: currentRegion !== 'Все регионы' ? currentRegion : undefined,
         condition: currentCondition !== 'all' ? currentCondition : undefined
       };
@@ -185,6 +207,10 @@ export default function CatalogPage() {
       const updated = { ...prev, [field]: value };
       if (field === 'brand' && prev.brand !== value) {
         updated.model = '';
+        updated.generation = '';
+      }
+      if (field === 'model' && prev.model !== value) {
+        updated.generation = '';
       }
       return updated;
     });
@@ -258,6 +284,7 @@ export default function CatalogPage() {
     const newFilters = {
       brand: saved.brand || '',
       model: saved.model || '',
+      generation: saved.generation || '',
       price_from: saved.price_from || '',
       price_to: saved.price_to || '',
       year_from: saved.year_from || '',
@@ -267,6 +294,7 @@ export default function CatalogPage() {
       engine_type: saved.engine_type || '',
       transmission: saved.transmission || '',
       drive: saved.drive || '',
+      only_unsold: Boolean(saved.only_unsold),
       sort: saved.sort || filters.sort || 'newest'
     };
     const newRegion = saved.region || 'Новосибирская область';
@@ -292,6 +320,7 @@ export default function CatalogPage() {
     const emptyFilters = {
       brand: '',
       model: '',
+      generation: '',
       price_from: '',
       price_to: '',
       year_from: '',
@@ -301,6 +330,7 @@ export default function CatalogPage() {
       engine_type: '',
       transmission: '',
       drive: '',
+      only_unsold: false,
       sort: 'newest'
     };
     setFilters(emptyFilters);
@@ -448,8 +478,8 @@ export default function CatalogPage() {
         {/* Форма фильтров */}
         <form onSubmit={handleSearch} className="space-y-3.5 text-xs">
           
-          {/* СТРОКА 1: Марка, Модель, Топливо */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {/* СТРОКА 1: Марка, Модель, Поколение, Топливо */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
             
             {/* Марка */}
             <div className="space-y-1">
@@ -487,6 +517,29 @@ export default function CatalogPage() {
                   {availableModels.map(m => (
                     <option key={m.id} value={m.name} className="bg-slate-900 text-white">
                       {m.name} {m.count ? `(${m.count})` : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            {/* Поколение (Динамическое: фильтруется по выбранной модели) */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Поколение</label>
+              <div className="relative">
+                <select
+                  value={filters.generation}
+                  onChange={(e) => handleInputChange('generation', e.target.value)}
+                  disabled={!filters.model || availableGenerations.length === 0}
+                  className="w-full bg-slate-800/90 border border-slate-700/80 rounded-xl px-3.5 py-2.5 text-white appearance-none focus:outline-none focus:ring-2 focus:ring-amber-400 cursor-pointer font-medium text-sm pr-9 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <option value="">
+                    {filters.model ? 'Все поколения' : 'Выберите модель'}
+                  </option>
+                  {availableGenerations.map(g => (
+                    <option key={g.id} value={g.name} className="bg-slate-900 text-white">
+                      {g.name} {g.count ? `(${g.count})` : ''}
                     </option>
                   ))}
                 </select>
@@ -643,14 +696,26 @@ export default function CatalogPage() {
 
           {/* НИЖНЯЯ ПАНЕЛЬ ДЕЙСТВИЙ */}
           <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-3 border-t border-slate-800/80">
-            <button
-              type="button"
-              onClick={handleReset}
-              className="inline-flex items-center gap-1.5 text-slate-400 hover:text-white transition-colors text-xs font-semibold px-2 py-1"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>✕ Сбросить все</span>
-            </button>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={handleReset}
+                className="inline-flex items-center gap-1.5 text-slate-400 hover:text-white transition-colors text-xs font-semibold px-2 py-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>✕ Сбросить все</span>
+              </button>
+
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={filters.only_unsold}
+                  onChange={(e) => handleInputChange('only_unsold', e.target.checked)}
+                  className="w-4 h-4 rounded bg-slate-800 border-slate-600 text-amber-400 focus:ring-amber-400 cursor-pointer"
+                />
+                <span>Непроданные</span>
+              </label>
+            </div>
 
             <button
               type="submit"

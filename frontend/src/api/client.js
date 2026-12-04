@@ -105,6 +105,10 @@ export const adminAPI = {
     method: 'POST',
     body: JSON.stringify(params)
   }),
+  runUpdateScraper: (brands = null) => apiRequest('/admin/scraper/update', {
+    method: 'POST',
+    body: JSON.stringify({ brands })
+  }),
   getScraperStatus: () => apiRequest('/admin/scraper/status'),
   stopScraper: () => apiRequest('/admin/scraper/stop', {
     method: 'POST'

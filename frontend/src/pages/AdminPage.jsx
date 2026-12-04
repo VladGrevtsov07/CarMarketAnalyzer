@@ -76,6 +76,7 @@ export default function AdminPage() {
   const [carFormData, setCarFormData] = useState({
     brand: 'Toyota',
     model: 'Camry',
+    generation: '',
     year: 2020,
     price: 2500000,
     mileage: 65000,
@@ -86,7 +87,11 @@ export default function AdminPage() {
     transmission: 'автомат',
     drive: 'передний',
     power_hp: 181,
-    color: 'Черный',
+    color: 'черный',
+    steering_wheel: 'левый',
+    owners_count: 1,
+    trim: '',
+    is_sold: false,
     description: 'В отличном техническом состоянии, один владелец.',
     photo_url: '',
     url: ''
@@ -101,10 +106,14 @@ export default function AdminPage() {
   const [scraperStarting, setScraperStarting] = useState(false);
   const [scraperState, setScraperState] = useState({
     is_running: false,
+    mode: 'idle',
     current_brand: '',
     progress: 'Готов к запуску',
     target_count: 0,
     saved_total: 0,
+    updated_total: 0,
+    sold_total: 0,
+    deleted_total: 0,
     logs: []
   });
 
@@ -206,6 +215,7 @@ export default function AdminPage() {
     setCarFormData({
       brand: 'Toyota',
       model: 'Camry',
+      generation: '',
       year: 2021,
       price: 2600000,
       mileage: 45000,
@@ -216,7 +226,11 @@ export default function AdminPage() {
       transmission: 'автомат',
       drive: 'передний',
       power_hp: 181,
-      color: 'Черный',
+      color: 'черный',
+      steering_wheel: 'левый',
+      owners_count: 1,
+      trim: '',
+      is_sold: false,
       description: 'Отличное состояние, своевременное обслуживание, один владелец.',
       photo_url: 'https://avatars.mds.yandex.net/get-verba/1030388/2a000001712a2c748c9735d468be5fc4be0e/cpm920',
       url: ''
@@ -231,6 +245,7 @@ export default function AdminPage() {
     setCarFormData({
       brand: car.brand || 'Toyota',
       model: car.model || 'Camry',
+      generation: car.generation || '',
       year: car.year || 2020,
       price: car.price || 1000000,
       mileage: car.mileage || 50000,
@@ -242,6 +257,10 @@ export default function AdminPage() {
       drive: car.drive || 'передний',
       power_hp: car.power_hp || '',
       color: car.color || '',
+      steering_wheel: car.steering_wheel || 'левый',
+      owners_count: car.owners_count || '',
+      trim: car.trim || '',
+      is_sold: Boolean(car.is_sold),
       description: car.description || '',
       photo_url: car.photo || '',
       url: car.url || ''
@@ -339,6 +358,20 @@ export default function AdminPage() {
       await fetchScraperStatus();
     } catch (err) {
       notify(`Ошибка запуска скрапера: ${err.message}`, true);
+    } finally {
+      setScraperStarting(false);
+    }
+  };
+
+  // Запуск проверки актуальности существующих объявлений (цены, продан, 404)
+  const handleUpdateScraper = async () => {
+    setScraperStarting(true);
+    try {
+      await adminAPI.runUpdateScraper();
+      notify('Проверка актуальности объявлений (цены, продан, 404) запущена в фоне!');
+      await fetchScraperStatus();
+    } catch (err) {
+      notify(`Ошибка запуска обновления: ${err.message}`, true);
     } finally {
       setScraperStarting(false);
     }
@@ -564,11 +597,17 @@ export default function AdminPage() {
                             )}
                           </div>
                           <div>
-                            <div className="font-bold text-slate-900 group-hover:text-amber-600 transition">
-                              {c.brand} {c.model}
+                            <div className="font-bold text-slate-900 group-hover:text-amber-600 transition flex items-center space-x-1.5">
+                              <span>{c.brand} {c.model}</span>
+                              {c.is_sold && (
+                                <span className="bg-rose-100 text-rose-700 text-[9px] font-black uppercase px-1.5 py-0.2 rounded">
+                                  Продан
+                                </span>
+                              )}
                             </div>
                             <div className="text-[10px] text-slate-400 flex items-center space-x-1.5">
                               <span>ID: #{c.id}</span>
+                              {c.generation && <span>• {c.generation}</span>}
                               {c.photos_count > 0 && <span>• {c.photos_count} фото</span>}
                             </div>
                           </div>
@@ -796,8 +835,8 @@ export default function AdminPage() {
               </div>
             </div>
 
-            {/* Кнопка запуска / остановки */}
-            <div className="pt-2">
+            {/* Кнопки запуска / обновления / остановки */}
+            <div className="pt-2 space-y-2.5">
               {scraperState.is_running ? (
                 <button
                   type="button"
@@ -808,19 +847,34 @@ export default function AdminPage() {
                   <span>Остановить парсер</span>
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={handleRunScraper}
-                  disabled={scraperStarting || scraperBrands.length === 0}
-                  className="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg text-xs transition flex items-center justify-center space-x-2 shadow-sm"
-                >
-                  {scraperStarting ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
-                  ) : (
-                    <Play className="w-4 h-4 text-amber-400 fill-amber-400" />
-                  )}
-                  <span>Запустить сбор {scraperBrands.length * scraperTarget} авто</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleRunScraper}
+                    disabled={scraperStarting || scraperBrands.length === 0}
+                    className="w-full bg-slate-900 hover:bg-slate-800 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg text-xs transition flex items-center justify-center space-x-2 shadow-sm"
+                  >
+                    {scraperStarting ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                    ) : (
+                      <Play className="w-4 h-4 text-amber-400 fill-amber-400" />
+                    )}
+                    <span>Собрать {scraperBrands.length * scraperTarget} новых авто</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleUpdateScraper}
+                    disabled={scraperStarting}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold py-2.5 rounded-lg text-xs transition flex items-center justify-center space-x-2 shadow-sm"
+                  >
+                    <RefreshCw className={`w-4 h-4 ${scraperStarting ? 'animate-spin' : ''}`} />
+                    <span>Обновить цены и статусы (проверка БД)</span>
+                  </button>
+                  <p className="text-[10px] text-slate-400 text-center">
+                    Проверяет все авто в БД: обновляет цены, помечает проданные и удаляет 404.
+                  </p>
+                </>
               )}
             </div>
 
@@ -837,12 +891,20 @@ export default function AdminPage() {
                     scraperState.is_running ? 'bg-emerald-500 animate-ping' : 'bg-slate-400'
                   }`}></span>
                   <span className="text-xs font-bold uppercase text-slate-800">
-                    {scraperState.is_running ? 'Сбор данных выполняется...' : 'Парсер в режиме ожидания'}
+                    {scraperState.is_running
+                      ? (scraperState.mode === 'update' ? 'Проверка актуальности базы...' : 'Сбор новых объявлений...')
+                      : 'Парсер в режиме ожидания'}
                   </span>
                 </div>
-                <span className="text-xs font-black text-amber-600">
-                  Сохранено: {scraperState.saved_total || 0}
-                </span>
+                <div className="text-xs font-black text-amber-600 flex items-center space-x-3">
+                  {scraperState.mode === 'update' || (scraperState.updated_total > 0 || scraperState.deleted_total > 0 || scraperState.sold_total > 0) ? (
+                    <span className="text-indigo-600">
+                      Цен: {scraperState.updated_total || 0} • Продано: {scraperState.sold_total || 0} • 404: {scraperState.deleted_total || 0}
+                    </span>
+                  ) : (
+                    <span>Сохранено новых: {scraperState.saved_total || 0}</span>
+                  )}
+                </div>
               </div>
 
               <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden mb-2">
@@ -1005,7 +1067,7 @@ export default function AdminPage() {
             {/* Форма */}
             <form onSubmit={handleSaveCar} className="p-6 space-y-4 text-xs">
               
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label className="block font-bold text-slate-600 uppercase mb-1">Марка *</label>
                   <input
@@ -1027,6 +1089,17 @@ export default function AdminPage() {
                     onChange={(e) => setCarFormData({ ...carFormData, model: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-slate-800 transition"
                     placeholder="Camry, Vesta, Rio..."
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-600 uppercase mb-1">Поколение</label>
+                  <input
+                    type="text"
+                    value={carFormData.generation}
+                    onChange={(e) => setCarFormData({ ...carFormData, generation: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-slate-800 transition"
+                    placeholder="2 поколение..."
                   />
                 </div>
               </div>
@@ -1147,6 +1220,67 @@ export default function AdminPage() {
                     placeholder="150"
                   />
                 </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                <div>
+                  <label className="block font-bold text-slate-600 uppercase mb-1">Цвет</label>
+                  <input
+                    type="text"
+                    value={carFormData.color}
+                    onChange={(e) => setCarFormData({ ...carFormData, color: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-slate-800 transition"
+                    placeholder="черный"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-600 uppercase mb-1">Руль</label>
+                  <select
+                    value={carFormData.steering_wheel}
+                    onChange={(e) => setCarFormData({ ...carFormData, steering_wheel: e.target.value })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 outline-none"
+                  >
+                    <option value="левый">левый</option>
+                    <option value="правый">правый</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-600 uppercase mb-1">Владельцев</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={carFormData.owners_count}
+                    onChange={(e) => setCarFormData({ ...carFormData, owners_count: e.target.value ? Number(e.target.value) : '' })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-slate-800 transition"
+                    placeholder="1"
+                  />
+                </div>
+
+                <div className="flex items-end pb-2">
+                  <label className="inline-flex items-center space-x-2 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={carFormData.is_sold}
+                      onChange={(e) => setCarFormData({ ...carFormData, is_sold: e.target.checked })}
+                      className="w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500"
+                    />
+                    <span className="font-bold text-rose-600 uppercase text-[11px]">Продан</span>
+                  </label>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-600 uppercase mb-1">Комплектация</label>
+                <input
+                  type="text"
+                  value={carFormData.trim}
+                  onChange={(e) => setCarFormData({ ...carFormData, trim: e.target.value })}
+                  placeholder="Например: 2.0 TSI DSG 4Motion Sportline"
+                  className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 outline-none focus:border-slate-800 transition"
+                />
               </div>
 
               <div>

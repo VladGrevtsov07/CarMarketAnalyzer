@@ -12,16 +12,17 @@ from sqlalchemy import func
 
 from .database import get_db, engine, Base, SessionLocal
 from .models import (
-    Car, Brand, CarModel, City, CarPhoto, User, Role, Favorite, SearchHistory,
-    Source, EngineType, EngineVolume, Transmission, Drive
+    Car, Brand, CarModel, Generation, City, CarPhoto, User, Role, Favorite, SearchHistory,
+    Source, EngineType, EngineVolume, Transmission, Drive, Color, SteeringWheel
 )
 from .schemas import UserRegister, UserLogin, TokenResponse, UserOut
 from .auth import hash_password, verify_password, create_access_token, require_user, get_current_user
 from .scraper_service import (
-    scraper_state, run_admin_scraper, stop_admin_scraper,
+    scraper_state, run_admin_scraper, run_update_scraper, stop_admin_scraper,
     get_or_create_source, get_or_create_engine_type, get_or_create_engine_volume,
     get_or_create_transmission, get_or_create_drive, get_or_create_brand,
-    get_or_create_model, get_or_create_city
+    get_or_create_model, get_or_create_generation, get_or_create_city,
+    get_or_create_color, get_or_create_steering_wheel
 )
 
 
@@ -63,6 +64,11 @@ async def lifespan(app: FastAPI):
                 Drive(name="передний"),
                 Drive(name="полный"),
                 Drive(name="задний")
+            ])
+        if not db.query(SteeringWheel).first():
+            db.add_all([
+                SteeringWheel(name="левый"),
+                SteeringWheel(name="правый")
             ])
 
         # Создаем администратора по умолчанию, если его нет
@@ -384,7 +390,24 @@ def get_catalog_filters(db: Session = Depends(get_db)):
         models_by_brand[brand_name].append(item)
         all_models.append(item)
 
-    # 3. Справочники типов двигателя, КПП, приводов, объемов и источников (3НФ)
+    # 2.1 Поколения, сгруппированные по моделям
+    gens_rows = (
+        db.query(Brand.name.label("brand_name"), CarModel.name.label("model_name"), Generation.id, Generation.name, func.count(Car.id).label("car_count"))
+        .join(CarModel, CarModel.brand_id == Brand.id)
+        .join(Generation, Generation.model_id == CarModel.id)
+        .join(Car, Car.generation_id == Generation.id)
+        .group_by(Brand.name, CarModel.name, Generation.id, Generation.name)
+        .order_by(Generation.name.asc())
+        .all()
+    )
+    generations_by_model = {}
+    for b_name, m_name, g_id, g_name, count in gens_rows:
+        key = f"{b_name}::{m_name}"
+        if key not in generations_by_model:
+            generations_by_model[key] = []
+        generations_by_model[key].append({"id": g_id, "name": g_name, "count": count})
+
+    # 3. Справочники типов двигателя, КПП, приводов, объемов, цветов, руля и источников (3НФ)
     engine_types = [
         r[0] for r in db.query(EngineType.name).distinct().all()
         if r[0]
@@ -399,6 +422,14 @@ def get_catalog_filters(db: Session = Depends(get_db)):
     ]
     engine_volumes = [
         r[0] for r in db.query(EngineVolume.volume).distinct().all()
+        if r[0]
+    ]
+    colors = [
+        r[0] for r in db.query(Color.name).distinct().all()
+        if r[0]
+    ]
+    steering_wheels = [
+        r[0] for r in db.query(SteeringWheel.name).distinct().all()
         if r[0]
     ]
     sources = [
@@ -423,10 +454,13 @@ def get_catalog_filters(db: Session = Depends(get_db)):
         "brands": brands,
         "models_by_brand": models_by_brand,
         "all_models": all_models,
+        "generations_by_model": generations_by_model,
         "engine_types": sorted(engine_types),
         "transmissions": sorted(transmissions),
         "drives": sorted(drives),
         "engine_volumes": sorted(engine_volumes),
+        "colors": sorted(colors),
+        "steering_wheels": sorted(steering_wheels),
         "sources": sorted(sources),
         "cities": sorted(cities),
         "regions": sorted(regions),
@@ -445,6 +479,7 @@ def get_catalog_filters(db: Session = Depends(get_db)):
 def get_cars(
     brand: Optional[str] = None,
     model: Optional[str] = None,
+    generation: Optional[str] = None,
     year_from: Optional[int] = None,
     year_to: Optional[int] = None,
     price_from: Optional[int] = None,
@@ -454,6 +489,9 @@ def get_cars(
     engine_type: Optional[str] = None,
     transmission: Optional[str] = None,
     drive: Optional[str] = None,
+    color: Optional[str] = None,
+    steering_wheel: Optional[str] = None,
+    only_unsold: bool = False,
     region: Optional[str] = None,
     condition: Optional[str] = None,  # 'all', 'used', 'new'
     sort: Optional[str] = "newest",   # 'newest', 'price_asc', 'price_desc', 'year_desc', 'mileage_asc'
@@ -466,11 +504,14 @@ def get_cars(
         .join(Car.model_rel)
         .join(CarModel.brand)
         .join(Car.source_rel)
+        .outerjoin(Car.generation_rel)
         .outerjoin(Car.city)
         .outerjoin(Car.engine_type_rel)
         .outerjoin(Car.engine_volume_rel)
         .outerjoin(Car.transmission_rel)
         .outerjoin(Car.drive_rel)
+        .outerjoin(Car.color_rel)
+        .outerjoin(Car.steering_wheel_rel)
     )
 
     # Фильтры
@@ -478,6 +519,8 @@ def get_cars(
         query = query.filter(Brand.name.ilike(f"%{brand}%"))
     if model and model != "Все модели":
         query = query.filter(CarModel.name.ilike(f"%{model}%"))
+    if generation and generation != "Все поколения":
+        query = query.filter(Generation.name.ilike(f"%{generation}%"))
     if year_from:
         query = query.filter(Car.year >= year_from)
     if year_to:
@@ -496,6 +539,12 @@ def get_cars(
         query = query.filter(Transmission.name.ilike(f"%{transmission}%"))
     if drive and drive != "Любой":
         query = query.filter(Drive.name.ilike(f"%{drive}%"))
+    if color and color != "Любой":
+        query = query.filter(Color.name.ilike(f"%{color}%"))
+    if steering_wheel and steering_wheel != "Любой":
+        query = query.filter(SteeringWheel.name.ilike(f"%{steering_wheel}%"))
+    if only_unsold:
+        query = query.filter(Car.is_sold == False)
     
     # Фильтр по региону / городу
     if region and region != "Все регионы":
@@ -565,9 +614,16 @@ def get_cars(
             "url": c.url,
             "brand": c.model_rel.brand.name if c.model_rel and c.model_rel.brand else "Toyota",
             "model": c.model_rel.name if c.model_rel else "Camry",
+            "generation": c.generation_rel.name if c.generation_rel else None,
             "year": c.year,
             "price": c.price,
             "mileage": c.mileage,
+            "power_hp": c.power_hp,
+            "owners_count": c.owners_count,
+            "trim": c.trim,
+            "is_sold": c.is_sold,
+            "color": c.color_rel.name if c.color_rel else None,
+            "steering_wheel": c.steering_wheel_rel.name if c.steering_wheel_rel else None,
             "engine_volume": c.engine_volume_rel.volume if c.engine_volume_rel else None,
             "engine_type": c.engine_type_rel.name if c.engine_type_rel else None,
             "transmission": c.transmission_rel.name if c.transmission_rel else None,
@@ -594,11 +650,14 @@ def get_car_detail(car_id: int, db: Session = Depends(get_db)):
             .join(Car.model_rel)
             .join(CarModel.brand)
             .join(Car.source_rel)
+            .outerjoin(Car.generation_rel)
             .outerjoin(Car.city)
             .outerjoin(Car.engine_type_rel)
             .outerjoin(Car.engine_volume_rel)
             .outerjoin(Car.transmission_rel)
             .outerjoin(Car.drive_rel)
+            .outerjoin(Car.color_rel)
+            .outerjoin(Car.steering_wheel_rel)
             .filter(Car.id == car_id)
             .first()
         )
@@ -629,9 +688,16 @@ def get_car_detail(car_id: int, db: Session = Depends(get_db)):
             "url": car.url,
             "brand": car.model_rel.brand.name if car.model_rel and car.model_rel.brand else "Toyota",
             "model": car.model_rel.name if car.model_rel else "Camry",
+            "generation": car.generation_rel.name if car.generation_rel else None,
             "year": car.year,
             "price": car.price,
             "mileage": car.mileage,
+            "power_hp": car.power_hp,
+            "owners_count": car.owners_count,
+            "trim": car.trim,
+            "is_sold": car.is_sold,
+            "color": car.color_rel.name if car.color_rel else None,
+            "steering_wheel": car.steering_wheel_rel.name if car.steering_wheel_rel else None,
             "engine_volume": car.engine_volume_rel.volume if car.engine_volume_rel else None,
             "engine_type": car.engine_type_rel.name if car.engine_type_rel else None,
             "transmission": car.transmission_rel.name if car.transmission_rel else None,
@@ -730,12 +796,15 @@ def get_admin_cars(
         db.query(Car)
         .join(Car.model_rel)
         .join(CarModel.brand)
+        .outerjoin(Car.generation_rel)
         .outerjoin(Car.source_rel)
         .outerjoin(Car.city)
         .outerjoin(Car.engine_type_rel)
         .outerjoin(Car.engine_volume_rel)
         .outerjoin(Car.transmission_rel)
         .outerjoin(Car.drive_rel)
+        .outerjoin(Car.color_rel)
+        .outerjoin(Car.steering_wheel_rel)
     )
 
     if brand and brand != "Все марки":
@@ -770,9 +839,16 @@ def get_admin_cars(
             "title": f"{b_name} {m_name}, {c.year} г.",
             "brand": b_name,
             "model": m_name,
+            "generation": c.generation_rel.name if c.generation_rel else "",
             "year": c.year,
             "price": c.price,
             "mileage": c.mileage,
+            "power_hp": c.power_hp,
+            "owners_count": c.owners_count,
+            "trim": c.trim or "",
+            "is_sold": c.is_sold,
+            "color": c.color_rel.name if c.color_rel else "",
+            "steering_wheel": c.steering_wheel_rel.name if c.steering_wheel_rel else "левый",
             "city": c.city.name if c.city else "Новосибирск",
             "engine_type": c.engine_type_rel.name if c.engine_type_rel else "бензин",
             "engine_volume": c.engine_volume_rel.volume if c.engine_volume_rel else None,
@@ -803,12 +879,15 @@ def create_admin_car(data: dict, db: Session = Depends(get_db)):
 
     brand_obj = get_or_create_brand(db, brand_name)
     model_obj = get_or_create_model(db, brand_obj.id, model_name)
+    gen_obj = get_or_create_generation(db, model_obj.id, data.get("generation"))
     city_obj = get_or_create_city(db, city_name, region=region_name)
     source_obj = get_or_create_source(db, data.get("source", "drom"))
     engine_type_obj = get_or_create_engine_type(db, data.get("engine_type"))
     engine_volume_obj = get_or_create_engine_volume(db, data.get("engine_volume"))
     transmission_obj = get_or_create_transmission(db, data.get("transmission"))
     drive_obj = get_or_create_drive(db, data.get("drive"))
+    color_obj = get_or_create_color(db, data.get("color"))
+    sw_obj = get_or_create_steering_wheel(db, data.get("steering_wheel"))
 
     year = int(data.get("year", 2020))
     price = int(data.get("price", 1000000))
@@ -817,15 +896,22 @@ def create_admin_car(data: dict, db: Session = Depends(get_db)):
     new_car = Car(
         url=data.get("url") or f"https://auto.drom.ru/manual_created/{int(datetime.utcnow().timestamp())}.html",
         model_id=model_obj.id,
+        generation_id=gen_obj.id if gen_obj else None,
         city_id=city_obj.id,
         source_id=source_obj.id,
         engine_type_id=engine_type_obj.id if engine_type_obj else None,
         engine_volume_id=engine_volume_obj.id if engine_volume_obj else None,
         transmission_id=transmission_obj.id if transmission_obj else None,
         drive_id=drive_obj.id if drive_obj else None,
+        color_id=color_obj.id if color_obj else None,
+        steering_wheel_id=sw_obj.id if sw_obj else None,
         year=year,
         price=price,
         mileage=mileage,
+        power_hp=int(data["power_hp"]) if data.get("power_hp") else None,
+        owners_count=int(data["owners_count"]) if data.get("owners_count") else None,
+        trim=data.get("trim") or None,
+        is_sold=bool(data.get("is_sold", False)),
         description=data.get("description", "Добавлено администратором вручную.")
     )
     db.add(new_car)
@@ -852,6 +938,10 @@ def update_admin_car(car_id: int, data: dict, db: Session = Depends(get_db)):
         model_obj = get_or_create_model(db, brand_obj.id, data["model"].strip())
         car.model_id = model_obj.id
 
+    if "generation" in data:
+        gen_obj = get_or_create_generation(db, car.model_id, data["generation"])
+        car.generation_id = gen_obj.id if gen_obj else None
+
     # Обновление города
     if data.get("city"):
         city_obj = get_or_create_city(db, data["city"].strip())
@@ -874,12 +964,28 @@ def update_admin_car(car_id: int, data: dict, db: Session = Depends(get_db)):
         dr = get_or_create_drive(db, data["drive"])
         car.drive_id = dr.id if dr else None
 
+    if "color" in data:
+        col = get_or_create_color(db, data["color"])
+        car.color_id = col.id if col else None
+
+    if "steering_wheel" in data:
+        sw = get_or_create_steering_wheel(db, data["steering_wheel"])
+        car.steering_wheel_id = sw.id if sw else None
+
     if "year" in data and data["year"]:
         car.year = int(data["year"])
     if "price" in data and data["price"]:
         car.price = int(data["price"])
     if "mileage" in data and data["mileage"] is not None:
         car.mileage = int(data["mileage"])
+    if "power_hp" in data:
+        car.power_hp = int(data["power_hp"]) if data["power_hp"] else None
+    if "owners_count" in data:
+        car.owners_count = int(data["owners_count"]) if data["owners_count"] else None
+    if "trim" in data:
+        car.trim = data["trim"] or None
+    if "is_sold" in data:
+        car.is_sold = bool(data["is_sold"])
     if "description" in data:
         car.description = data["description"]
     if "url" in data and data["url"]:
@@ -946,6 +1052,24 @@ async def trigger_scraper(data: dict):
     return {
         "status": "success",
         "message": f"Сбор данных для {len(brands)} марок успешно запущен в фоновом режиме!"
+    }
+
+
+@app.post("/api/admin/scraper/update")
+async def trigger_update_scraper(data: dict = None):
+    if scraper_state["is_running"]:
+        raise HTTPException(status_code=400, detail="Парсер уже выполняется в данный момент!")
+
+    brands = None
+    if data and data.get("brands"):
+        brands = data["brands"]
+        if isinstance(brands, str):
+            brands = [b.strip() for b in brands.split(",") if b.strip()]
+
+    asyncio.create_task(run_update_scraper(brands=brands))
+    return {
+        "status": "success",
+        "message": "Проверка актуальности базы (цены, проданные, 404) запущена в фоне!"
     }
 
 
