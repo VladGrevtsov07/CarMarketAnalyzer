@@ -220,12 +220,12 @@ export default function CarDetailPage() {
           <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
             <div
               onClick={() => setLightboxOpen(true)}
-              className="relative group bg-slate-100 rounded-lg overflow-hidden flex items-center justify-center cursor-zoom-in"
+              className="relative group bg-slate-900 rounded-lg overflow-hidden h-[340px] sm:h-[460px] lg:h-[500px] flex items-center justify-center cursor-zoom-in"
             >
               <img
                 src={photos[selectedPhotoIndex]}
                 alt={`${car.brand} ${car.model}`}
-                className="max-h-[540px] w-auto max-w-full object-contain transition-transform duration-300"
+                className="w-full h-full object-cover transition-transform duration-300"
               />
 
               {/* Счётчик и кнопка увеличения */}
