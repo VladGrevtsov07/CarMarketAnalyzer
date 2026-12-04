@@ -15,7 +15,9 @@ import {
   ChevronLeft,
   ChevronRight,
   X,
-  Maximize2
+  Maximize2,
+  ZoomIn,
+  ZoomOut
 } from 'lucide-react';
 
 export default function CarDetailPage() {
@@ -28,6 +30,8 @@ export default function CarDetailPage() {
   const [error, setError] = useState(null);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [isZoomed, setIsZoomed] = useState(false);
+  const [zoomOrigin, setZoomOrigin] = useState({ x: 50, y: 50 });
 
   const isFav = favoriteIds.has(Number(id));
 
@@ -48,22 +52,52 @@ export default function CarDetailPage() {
 
   const prevPhoto = (e) => {
     if (e) e.stopPropagation();
+    setIsZoomed(false);
     setSelectedPhotoIndex(prev => (prev - 1 + totalPhotos) % totalPhotos);
   };
 
   const nextPhoto = (e) => {
     if (e) e.stopPropagation();
+    setIsZoomed(false);
     setSelectedPhotoIndex(prev => (prev + 1) % totalPhotos);
+  };
+
+  const closeLightbox = () => {
+    setIsZoomed(false);
+    setLightboxOpen(false);
+  };
+
+  const handleZoomClick = (e) => {
+    e.stopPropagation();
+    if (!isZoomed) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+      setZoomOrigin({ x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(100, y)) });
+      setIsZoomed(true);
+    } else {
+      setIsZoomed(false);
+    }
+  };
+
+  const handleZoomMouseMove = (e) => {
+    if (!isZoomed) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * 100;
+    const y = ((e.clientY - rect.top) / rect.height) * 100;
+    setZoomOrigin({ x: Math.max(0, Math.min(100, x)), y: Math.max(0, Math.min(100, y)) });
   };
 
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'ArrowLeft') {
+        setIsZoomed(false);
         setSelectedPhotoIndex(prev => (prev - 1 + totalPhotos) % totalPhotos);
       } else if (e.key === 'ArrowRight') {
+        setIsZoomed(false);
         setSelectedPhotoIndex(prev => (prev + 1) % totalPhotos);
       } else if (e.key === 'Escape') {
-        setLightboxOpen(false);
+        closeLightbox();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -390,7 +424,7 @@ export default function CarDetailPage() {
       {/* Полноэкранное модальное окно просмотра фото (Lightbox) */}
       {lightboxOpen && (
         <div
-          onClick={() => setLightboxOpen(false)}
+          onClick={closeLightbox}
           className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-sm flex flex-col justify-between p-4 md:p-6 animate-fade-in"
         >
           {/* Верхняя панель */}
@@ -400,18 +434,35 @@ export default function CarDetailPage() {
               <span className="bg-slate-800 text-amber-400 text-xs px-2.5 py-0.5 rounded-full">
                 {selectedPhotoIndex + 1} / {photos.length}
               </span>
+              <span className="hidden sm:inline text-xs font-normal text-slate-400">
+                {isZoomed ? 'Наведите для просмотра деталей • Клик чтобы отдалить' : 'Кликните по фото для увеличения'}
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setLightboxOpen(false)}
-              className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-white transition"
-              title="Закрыть (Esc)"
-            >
-              <X className="w-6 h-6" />
-            </button>
+            <div className="flex items-center space-x-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setZoomOrigin({ x: 50, y: 50 });
+                  setIsZoomed(prev => !prev);
+                }}
+                className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-white transition"
+                title={isZoomed ? 'Отдалить' : 'Приблизить'}
+              >
+                {isZoomed ? <ZoomOut className="w-5 h-5" /> : <ZoomIn className="w-5 h-5" />}
+              </button>
+              <button
+                type="button"
+                onClick={closeLightbox}
+                className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-white transition"
+                title="Закрыть (Esc)"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
           </div>
 
-          {/* Основная фотография со стрелками */}
+          {/* Основная фотография со стрелками и зумом */}
           <div className="relative flex-1 flex items-center justify-center my-2 min-h-0 overflow-hidden rounded-xl">
             {/* Размытый фон для вертикальных/нестандартных фото (как на Auto.ru) */}
             <img
@@ -423,11 +474,18 @@ export default function CarDetailPage() {
             <img
               src={photos[selectedPhotoIndex]}
               alt={`${car.brand} ${car.model} — фото ${selectedPhotoIndex + 1}`}
-              onClick={(e) => e.stopPropagation()}
-              className="relative z-10 h-full max-h-[82vh] max-w-[94vw] w-auto object-contain rounded-lg shadow-2xl select-none"
+              onClick={handleZoomClick}
+              onMouseMove={handleZoomMouseMove}
+              style={{
+                transformOrigin: `${zoomOrigin.x}% ${zoomOrigin.y}%`,
+                transform: isZoomed ? 'scale(2.3)' : 'scale(1)',
+              }}
+              className={`relative z-10 h-full max-h-[82vh] max-w-[94vw] w-auto object-contain rounded-lg shadow-2xl select-none transition-transform duration-200 ease-out ${
+                isZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+              }`}
             />
 
-            {photos.length > 1 && (
+            {photos.length > 1 && !isZoomed && (
               <>
                 <button
                   type="button"
@@ -460,7 +518,10 @@ export default function CarDetailPage() {
                   key={idx}
                   src={url}
                   alt={`Миниатюра ${idx + 1}`}
-                  onClick={() => setSelectedPhotoIndex(idx)}
+                  onClick={() => {
+                    setIsZoomed(false);
+                    setSelectedPhotoIndex(idx);
+                  }}
                   className={`h-14 w-20 object-cover rounded-lg cursor-pointer transition flex-shrink-0 ${
                     idx === selectedPhotoIndex
                       ? 'ring-2 ring-amber-400 opacity-100 scale-105'
