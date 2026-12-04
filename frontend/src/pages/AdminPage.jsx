@@ -98,6 +98,7 @@ export default function AdminPage() {
   });
 
   // --- 2. Стейт Парсера ---
+  const [scraperSource, setScraperSource] = useState('drom');
   const [scraperBrands, setScraperBrands] = useState(['Lada', 'Toyota', 'Kia', 'Hyundai', 'Nissan']);
   const [scraperRegion, setScraperRegion] = useState('Новосибирская область');
   const [scraperTarget, setScraperTarget] = useState(15);
@@ -348,6 +349,7 @@ export default function AdminPage() {
     setScraperStarting(true);
     try {
       await adminAPI.runCustomScraper({
+        source: scraperSource,
         brands: scraperBrands,
         region: scraperRegion,
         target_count: Number(scraperTarget),
@@ -725,7 +727,41 @@ export default function AdminPage() {
                 <span>Параметры фонового сбора данных</span>
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Выберите марки, регион и критерии поиска для запуска сбора с Drom.ru
+                Выберите площадку, марки, регион и критерии поиска
+              </p>
+            </div>
+
+            {/* Выбор источника (площадки) */}
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1.5">
+                Источник (площадка):
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setScraperSource('drom')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold border transition ${
+                    scraperSource === 'drom'
+                      ? 'bg-slate-900 text-amber-400 border-slate-900 shadow-sm'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Drom.ru
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScraperSource('autoru')}
+                  className={`py-2 px-3 rounded-lg text-xs font-bold border transition ${
+                    scraperSource === 'autoru'
+                      ? 'bg-slate-900 text-rose-400 border-slate-900 shadow-sm'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Auto.ru
+                </button>
+              </div>
+              <p className="text-[10px] text-slate-400 mt-1">
+                * Авито Авто временно недоступен для автоматического сбора (защита от ботов 429).
               </p>
             </div>
 

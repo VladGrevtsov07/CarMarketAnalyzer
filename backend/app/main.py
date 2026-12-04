@@ -1037,6 +1037,7 @@ async def trigger_scraper(data: dict):
     target_count = int(data.get("target_count", 15))
     min_year = int(data.get("min_year", 2014))
     model_filter = data.get("model")
+    source = data.get("source", "drom")
 
     # Запуск асинхронной задачи в event loop
     asyncio.create_task(
@@ -1045,7 +1046,8 @@ async def trigger_scraper(data: dict):
             region_name=region,
             target_count=target_count,
             min_year=min_year,
-            model_filter=model_filter
+            model_filter=model_filter,
+            source=source
         )
     )
 

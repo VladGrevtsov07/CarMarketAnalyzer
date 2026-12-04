@@ -378,6 +378,201 @@ async def parse_drom_car(session: AsyncSession, url: str, brand_name: str, min_y
         return None
 
 
+# --- Сбор детальной информации одного авто (Auto.ru) ---
+
+async def parse_autoru_car(session: AsyncSession, url: str, brand_name: str, min_year: int = 2014):
+    try:
+        resp = await session.get(url, timeout=15)
+        if resp.status_code == 404:
+            return {"_status": 404}
+        if resp.status_code != 200:
+            return None
+
+        html = resp.text
+        soup = BeautifulSoup(html, "html.parser")
+
+        page_text_lower = soup.get_text(" ", strip=True).lower()
+        is_sold = False
+        if (
+            "автомобиль продан" in page_text_lower
+            or "объявление снято с публикации" in page_text_lower
+            or "снят с продажи" in page_text_lower
+        ):
+            is_sold = True
+
+        title_elem = soup.find("h1")
+        title = title_elem.text.strip() if title_elem else f"{brand_name} Авто"
+
+        # Характеристики из строк карточки Auto.ru
+        specs = {}
+        for row in soup.select('[class*="CardInfoSummarySimpleRow-"], [class*="CardInfoSummaryComplexRow-"]'):
+            parts = [p.strip() for p in row.get_text("|", strip=True).split("|") if p.strip()]
+            if len(parts) >= 2:
+                k = parts[0].lower()
+                v = " ".join(parts[1:])
+                specs[k] = v
+
+        # Год выпуска
+        year = 2018
+        if specs.get("год выпуска"):
+            ym = re.search(r'\b(20\d\d|19\d\d)\b', specs["год выпуска"])
+            if ym:
+                year = int(ym.group(1))
+        else:
+            ym = re.search(r'\b(20\d\d|19\d\d)\b', title)
+            if ym:
+                year = int(ym.group(1))
+
+        if year < min_year:
+            return None
+
+        # Хлебные крошки: [Продажа авто, С пробегом/Новые, Марка, Модель, Поколение, Кузов, Модификация]
+        breadcrumbs = [a.get_text(strip=True) for a in soup.select('[class*="CardBreadcrumbs"] a')]
+        url_parts = url.rstrip('/').split('/')
+        model_name = breadcrumbs[3] if len(breadcrumbs) > 3 else (url_parts[6].replace('_', ' ').title() if len(url_parts) > 6 else "Model")
+        generation = breadcrumbs[4] if len(breadcrumbs) > 4 else None
+        trim = breadcrumbs[6] if len(breadcrumbs) > 6 else specs.get("комплектация")
+
+        # Город
+        city_name = "Новосибирск"
+        city_el = soup.select_one('[class*="MetroListPlace"]')
+        if city_el:
+            city_txt = city_el.get_text(strip=True)
+            if city_txt:
+                city_name = city_txt.split(",")[0].strip().title()
+
+        # Цена
+        price = 0
+        price_tag = soup.select_one('[class*="OfferPriceCaption__price"]')
+        if price_tag:
+            raw_pr = re.sub(r'\D', '', price_tag.get_text(strip=True))
+            if raw_pr:
+                price = int(raw_pr)
+        if not price:
+            pr_match = re.search(r'за\s+([\d\s\xa0]+)\s+руб', html)
+            if pr_match:
+                raw_pr = re.sub(r'\D', '', pr_match.group(1))
+                if raw_pr:
+                    price = int(raw_pr)
+
+        # Двигатель, объём, мощность
+        engine_str = specs.get("двигатель", "").lower()
+        engine_type = "бензин"
+        if "дизель" in engine_str:
+            engine_type = "дизель"
+        elif "гибрид" in engine_str:
+            engine_type = "гибрид"
+        elif "электро" in engine_str:
+            engine_type = "электро"
+
+        engine_vol = None
+        vol_match = re.search(r'(\d[\.,]\d)\s?л', engine_str)
+        if vol_match:
+            try:
+                engine_vol = float(vol_match.group(1).replace(',', '.'))
+            except ValueError:
+                pass
+
+        power_hp = None
+        pw_match = re.search(r'(\d+)\s*л\.с\.', engine_str)
+        if pw_match:
+            power_hp = int(pw_match.group(1))
+
+        # КПП
+        trans_str = specs.get("коробка", "").lower()
+        transmission = "автомат"
+        if "механ" in trans_str:
+            transmission = "механика"
+        elif "вариат" in trans_str:
+            transmission = "вариатор"
+        elif "робот" in trans_str:
+            transmission = "робот"
+
+        # Привод
+        drive_str = specs.get("привод", "").lower()
+        drive = "передний"
+        if "полн" in drive_str or "4wd" in drive_str or "awd" in drive_str:
+            drive = "полный"
+        elif "задн" in drive_str:
+            drive = "задний"
+
+        # Пробег
+        mileage = 0
+        mileage_str = specs.get("пробег", "")
+        if "новый" in mileage_str.lower():
+            mileage = 0
+        elif mileage_str:
+            raw_m = re.sub(r'\D', '', mileage_str)
+            if raw_m:
+                mileage = int(raw_m)
+
+        # Цвет, руль, владельцы
+        color = specs.get("цвет")
+        if color:
+            color = color.strip().lower().replace("ё", "е")
+
+        steering_wheel = specs.get("руль")
+
+        owners_count = None
+        owners_str = specs.get("владельцы", "")
+        if owners_str:
+            ow_m = re.search(r'(\d+)', owners_str)
+            if ow_m:
+                owners_count = int(ow_m.group(1))
+
+        # Описание продавца
+        description = "Описание от продавца отсутствует."
+        desc_elem = soup.find(class_=re.compile(r'CardDescription'))
+        if desc_elem:
+            desc_text = desc_elem.get_text("\n", strip=True)
+            desc_text = re.sub(r'^Комментарий продавца\s*', '', desc_text, flags=re.IGNORECASE).strip()
+            if desc_text:
+                description = desc_text
+
+        # Фотографии 1200x900
+        images = []
+        for img in soup.find_all("img"):
+            src = img.get("src") or img.get("data-src") or ""
+            if "get-autoru-vos/" in src and not src.endswith("/small"):
+                if src.startswith("//"):
+                    src = "https:" + src
+                hi_res = re.sub(r'/(?:584x438|456x342|320x240|small)$', '/1200x900', src)
+                if hi_res not in images:
+                    images.append(hi_res)
+
+        if not images:
+            og_img = soup.find("meta", property="og:image")
+            if og_img and og_img.get("content"):
+                images.append(og_img["content"])
+
+        return {
+            "_status": 200,
+            "is_sold": is_sold,
+            "title": title,
+            "brand": brand_name,
+            "model": model_name,
+            "generation": generation,
+            "city": city_name,
+            "year": year,
+            "price": price,
+            "mileage": mileage,
+            "power_hp": power_hp,
+            "color": color,
+            "steering_wheel": steering_wheel,
+            "owners_count": owners_count,
+            "trim": trim,
+            "engine_volume": engine_vol,
+            "engine_type": engine_type,
+            "transmission": transmission,
+            "drive": drive,
+            "description": description,
+            "images": images,
+            "url": url
+        }
+    except Exception:
+        return None
+
+
 # --- Конфигурация слагов ---
 
 BRAND_SLUGS = {
@@ -414,6 +609,21 @@ REGION_SLUGS = {
     "все регионы": ""
 }
 
+AUTORU_BRAND_SLUGS = {
+    "lada": "vaz",
+    "ваз": "vaz",
+    "mercedes-benz": "mercedes",
+}
+
+AUTORU_REGION_SLUGS = {
+    "новосибирская область": "novosibirsk",
+    "новосибирск": "novosibirsk",
+    "москва": "moskva",
+    "санкт-петербург": "sankt-peterburg",
+    "красноярский край": "krasnoyarsk",
+    "все регионы": ""
+}
+
 
 # --- Режим 1: Сбор НОВЫХ объявлений (дубликаты скипаются и не учитываются в лимите) ---
 
@@ -422,7 +632,8 @@ async def run_admin_scraper(
     region_name: str = "Новосибирская область",
     target_count: int = 15,
     min_year: int = 2014,
-    model_filter: Optional[str] = None
+    model_filter: Optional[str] = None,
+    source: str = "drom"
 ):
     scraper_state["is_running"] = True
     scraper_state["mode"] = "scrape"
@@ -433,16 +644,23 @@ async def run_admin_scraper(
     scraper_state["sold_total"] = 0
     scraper_state["deleted_total"] = 0
 
+    source_clean = source.strip().lower()
+    if source_clean not in ("drom", "autoru"):
+        source_clean = "drom"
+
     region_key = region_name.strip().lower()
-    region_slug = REGION_SLUGS.get(region_key, "novosibirsk")
+    if source_clean == "autoru":
+        region_slug = AUTORU_REGION_SLUGS.get(region_key, "novosibirsk")
+    else:
+        region_slug = REGION_SLUGS.get(region_key, "novosibirsk")
     if region_key == "все регионы" or region_key == "all":
         region_slug = ""
 
-    add_log(f"Запуск сбора НОВЫХ объявлений: {len(brands)} марок ({', '.join(brands)}), регион: {region_name}, цель: {target_count} новых авто на марку")
+    add_log(f"Запуск сбора НОВЫХ объявлений [{source_clean.upper()}]: {len(brands)} марок ({', '.join(brands)}), регион: {region_name}, цель: {target_count} новых авто на марку")
 
     db = SessionLocal()
     try:
-        source_obj = get_or_create_source(db, "drom")
+        source_obj = get_or_create_source(db, source_clean)
         db.commit()
 
         # Кешируем существующие URL в БД, чтобы не считать дубликаты в лимит
@@ -455,10 +673,14 @@ async def run_admin_scraper(
                     break
 
                 brand_clean = brand_input.strip()
-                brand_slug = BRAND_SLUGS.get(brand_clean.lower(), brand_clean.lower().replace(" ", "-"))
-                scraper_state["current_brand"] = brand_clean
-                scraper_state["progress"] = f"Сбор марки {brand_clean} ({b_idx}/{len(brands)})"
-                add_log(f"--- Старт марки [{brand_clean}] (нужно {target_count} новых авто) ---")
+                if source_clean == "autoru":
+                    brand_slug = AUTORU_BRAND_SLUGS.get(brand_clean.lower(), BRAND_SLUGS.get(brand_clean.lower(), brand_clean.lower().replace(" ", "_")))
+                else:
+                    brand_slug = BRAND_SLUGS.get(brand_clean.lower(), brand_clean.lower().replace(" ", "-"))
+
+                scraper_state["current_brand"] = f"{brand_clean} ({source_clean})"
+                scraper_state["progress"] = f"[{source_clean.upper()}] {brand_clean} ({b_idx}/{len(brands)})"
+                add_log(f"--- Старт марки [{brand_clean}] на {source_clean.upper()} (нужно {target_count} новых авто) ---")
 
                 brand_obj = get_or_create_brand(db, brand_clean)
                 db.commit()
@@ -471,14 +693,21 @@ async def run_admin_scraper(
                     if scraper_state["should_stop"]:
                         break
 
-                    # Формируем URL страницы каталога Дрома
-                    if model_filter and model_filter.strip():
-                        m_slug = model_filter.strip().lower().replace(" ", "_")
-                        base_path = f"https://auto.drom.ru/{region_slug}/{brand_slug}/{m_slug}" if region_slug else f"https://auto.drom.ru/{brand_slug}/{m_slug}"
+                    if source_clean == "autoru":
+                        m_part = f"/{model_filter.strip().lower().replace(' ', '_')}" if (model_filter and model_filter.strip()) else ""
+                        if region_slug:
+                            base_path = f"https://auto.ru/{region_slug}/cars/{brand_slug}{m_part}/all/"
+                        else:
+                            base_path = f"https://auto.ru/cars/{brand_slug}{m_part}/all/"
+                        page_url = f"{base_path}?year_from={min_year}&page={page_num}"
                     else:
-                        base_path = f"https://auto.drom.ru/{region_slug}/{brand_slug}" if region_slug else f"https://auto.drom.ru/{brand_slug}"
-
-                    page_url = f"{base_path}/page{page_num}/?minyear={min_year}" if page_num > 1 else f"{base_path}/?minyear={min_year}"
+                        # Формируем URL страницы каталога Дрома
+                        if model_filter and model_filter.strip():
+                            m_slug = model_filter.strip().lower().replace(" ", "_")
+                            base_path = f"https://auto.drom.ru/{region_slug}/{brand_slug}/{m_slug}" if region_slug else f"https://auto.drom.ru/{brand_slug}/{m_slug}"
+                        else:
+                            base_path = f"https://auto.drom.ru/{region_slug}/{brand_slug}" if region_slug else f"https://auto.drom.ru/{brand_slug}"
+                        page_url = f"{base_path}/page{page_num}/?minyear={min_year}" if page_num > 1 else f"{base_path}/?minyear={min_year}"
 
                     try:
                         resp = await session.get(page_url, timeout=15)
@@ -486,18 +715,24 @@ async def run_admin_scraper(
                             add_log(f"[{brand_clean}] Стр. {page_num} вернула статус {resp.status_code}")
                             break
 
-                        soup = BeautifulSoup(resp.text, "html.parser")
                         page_links = []
-                        for a in soup.find_all("a", attrs={"data-ftid": "bull_title"}):
-                            href = a.get("href")
-                            if href and href.endswith(".html") and href not in page_links:
-                                page_links.append(href)
-
-                        if not page_links:
-                            for a in soup.find_all("a", href=re.compile(rf'/{brand_slug}/.+/\d+\.html')):
-                                href = a.get("href")
-                                if href and href not in page_links:
+                        if source_clean == "autoru":
+                            found = re.findall(r'https://auto\.ru/cars/(?:used|new)/sale/[^"\'\s<>]+', resp.text)
+                            for href in found:
+                                if href not in page_links:
                                     page_links.append(href)
+                        else:
+                            soup = BeautifulSoup(resp.text, "html.parser")
+                            for a in soup.find_all("a", attrs={"data-ftid": "bull_title"}):
+                                href = a.get("href")
+                                if href and href.endswith(".html") and href not in page_links:
+                                    page_links.append(href)
+
+                            if not page_links:
+                                for a in soup.find_all("a", href=re.compile(rf'/{brand_slug}/.+/\d+\.html')):
+                                    href = a.get("href")
+                                    if href and href not in page_links:
+                                        page_links.append(href)
 
                         if not page_links:
                             add_log(f"[{brand_clean}] На стр. {page_num} объявления закончились.")
@@ -513,7 +748,10 @@ async def run_admin_scraper(
                                 break
 
                             try:
-                                car_data = await parse_drom_car(session, link, brand_clean, min_year=min_year)
+                                if source_clean == "autoru":
+                                    car_data = await parse_autoru_car(session, link, brand_clean, min_year=min_year)
+                                else:
+                                    car_data = await parse_drom_car(session, link, brand_clean, min_year=min_year)
                                 if not car_data or car_data.get("_status") == 404 or not car_data.get("price"):
                                     continue
 
@@ -628,7 +866,10 @@ async def run_update_scraper(brands: Optional[List[str]] = None):
                 scraper_state["progress"] = f"Проверка {idx}/{len(cars)}"
 
                 try:
-                    data = await parse_drom_car(session, car.url, b_name, min_year=1950)
+                    if "auto.ru" in car.url:
+                        data = await parse_autoru_car(session, car.url, b_name, min_year=1950)
+                    else:
+                        data = await parse_drom_car(session, car.url, b_name, min_year=1950)
                     if not data:
                         continue
 
