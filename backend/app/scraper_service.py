@@ -638,21 +638,21 @@ async def parse_autoru_car(session: AsyncSession, url: str, brand_name: str, min
             if desc_text:
                 description = desc_text
 
-        # Фотографии 1200x900
+        # Фотографии 1200x900n (оригинальные пропорции без кропа!)
         images = []
         for img in soup.find_all("img"):
             src = img.get("src") or img.get("data-src") or ""
             if "get-autoru-vos/" in src and not src.endswith("/small"):
                 if src.startswith("//"):
                     src = "https:" + src
-                hi_res = re.sub(r'/(?:584x438|456x342|320x240|small)$', '/1200x900', src)
+                hi_res = re.sub(r'/(?:1200x900|832x624n?|584x438n?|456x342n?|320x240n?|small)$', '/1200x900n', src)
                 if hi_res not in images:
                     images.append(hi_res)
 
         if not images:
             og_img = soup.find("meta", property="og:image")
             if og_img and og_img.get("content"):
-                images.append(og_img["content"])
+                images.append(re.sub(r'/1200x900$', '/1200x900n', og_img["content"]))
 
         return {
             "_status": 200,

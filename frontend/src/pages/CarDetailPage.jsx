@@ -412,12 +412,19 @@ export default function CarDetailPage() {
           </div>
 
           {/* Основная фотография со стрелками */}
-          <div className="relative flex-1 flex items-center justify-center my-3 min-h-0">
+          <div className="relative flex-1 flex items-center justify-center my-2 min-h-0 overflow-hidden rounded-xl">
+            {/* Размытый фон для вертикальных/нестандартных фото (как на Auto.ru) */}
+            <img
+              src={photos[selectedPhotoIndex]}
+              alt=""
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full object-cover blur-2xl opacity-30 scale-110 pointer-events-none select-none"
+            />
             <img
               src={photos[selectedPhotoIndex]}
               alt={`${car.brand} ${car.model} — фото ${selectedPhotoIndex + 1}`}
               onClick={(e) => e.stopPropagation()}
-              className="max-h-[78vh] max-w-[92vw] w-auto h-auto object-contain rounded-lg shadow-2xl select-none"
+              className="relative z-10 h-full max-h-[82vh] max-w-[94vw] w-auto object-contain rounded-lg shadow-2xl select-none"
             />
 
             {photos.length > 1 && (
@@ -425,7 +432,7 @@ export default function CarDetailPage() {
                 <button
                   type="button"
                   onClick={prevPhoto}
-                  className="absolute left-2 md:left-6 top-1/2 -translate-y-1/2 bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-white p-3.5 rounded-full transition shadow-xl"
+                  className="z-20 absolute left-2 md:left-6 top-1/2 -translate-y-1/2 bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-white p-3.5 rounded-full transition shadow-xl"
                   title="Предыдущее фото (←)"
                 >
                   <ChevronLeft className="w-6 h-6" />
@@ -433,7 +440,7 @@ export default function CarDetailPage() {
                 <button
                   type="button"
                   onClick={nextPhoto}
-                  className="absolute right-2 md:right-6 top-1/2 -translate-y-1/2 bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-white p-3.5 rounded-full transition shadow-xl"
+                  className="z-20 absolute right-2 md:right-6 top-1/2 -translate-y-1/2 bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-white p-3.5 rounded-full transition shadow-xl"
                   title="Следующее фото (→)"
                 >
                   <ChevronRight className="w-6 h-6" />
