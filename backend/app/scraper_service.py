@@ -233,8 +233,11 @@ async def parse_drom_car(session: AsyncSession, url: str, brand_name: str, min_y
         is_sold = False
         if (
             "автомобиль продан" in page_text_lower
+            or "этот автомобиль уже продан" in page_text_lower
+            or "уже продан" in page_text_lower
             or "объявление снято с публикации" in page_text_lower
             or "снят с продажи" in page_text_lower
+            or soup.select_one('[class*="CardSold"]') is not None
         ):
             is_sold = True
 
@@ -490,8 +493,11 @@ async def parse_autoru_car(session: AsyncSession, url: str, brand_name: str, min
         is_sold = False
         if (
             "автомобиль продан" in page_text_lower
+            or "этот автомобиль уже продан" in page_text_lower
+            or "уже продан" in page_text_lower
             or "объявление снято с публикации" in page_text_lower
             or "снят с продажи" in page_text_lower
+            or soup.select_one('[class*="CardSold"]') is not None
         ):
             is_sold = True
 
@@ -549,13 +555,13 @@ async def parse_autoru_car(session: AsyncSession, url: str, brand_name: str, min
         price_tag = soup.select_one('[class*="OfferPriceCaption__price"]')
         if price_tag:
             raw_pr = re.sub(r'\D', '', price_tag.get_text(strip=True))
-            if raw_pr:
+            if raw_pr and int(raw_pr) >= 30000:
                 price = int(raw_pr)
         if not price:
             pr_match = re.search(r'за\s+([\d\s\xa0]+)\s+руб', html)
             if pr_match:
                 raw_pr = re.sub(r'\D', '', pr_match.group(1))
-                if raw_pr:
+                if raw_pr and int(raw_pr) >= 30000:
                     price = int(raw_pr)
 
         # Двигатель, объём, мощность
@@ -993,9 +999,9 @@ async def run_update_scraper(brands: Optional[List[str]] = None):
                         changed = True
                         add_log(f"  ● Помечено «Продан» #{car.id} ({b_name} {m_name}, {car.year})")
 
-                    # Проверка изменения цены
+                    # Проверка изменения цены (не обновляем цену на фейковую < 30 000 ₽ или у проданного авто)
                     new_price = data.get("price", 0)
-                    if new_price and new_price != car.price:
+                    if new_price >= 30000 and not data.get("is_sold") and new_price != car.price:
                         old_fmt = f"{car.price:,}".replace(',', ' ')
                         new_fmt = f"{new_price:,}".replace(',', ' ')
                         car.price = new_price
