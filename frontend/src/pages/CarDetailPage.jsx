@@ -11,7 +11,11 @@ import {
   AlignLeft,
   Info,
   Loader2,
-  AlertCircle
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight,
+  X,
+  Maximize2
 } from 'lucide-react';
 
 export default function CarDetailPage() {
@@ -23,6 +27,7 @@ export default function CarDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedPhotoIndex, setSelectedPhotoIndex] = useState(0);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
 
   const isFav = favoriteIds.has(Number(id));
 
@@ -38,6 +43,32 @@ export default function CarDetailPage() {
       })
       .finally(() => setLoading(false));
   }, [id]);
+
+  const totalPhotos = car?.photos?.length || 1;
+
+  const prevPhoto = (e) => {
+    if (e) e.stopPropagation();
+    setSelectedPhotoIndex(prev => (prev - 1 + totalPhotos) % totalPhotos);
+  };
+
+  const nextPhoto = (e) => {
+    if (e) e.stopPropagation();
+    setSelectedPhotoIndex(prev => (prev + 1) % totalPhotos);
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'ArrowLeft') {
+        setSelectedPhotoIndex(prev => (prev - 1 + totalPhotos) % totalPhotos);
+      } else if (e.key === 'ArrowRight') {
+        setSelectedPhotoIndex(prev => (prev + 1) % totalPhotos);
+      } else if (e.key === 'Escape') {
+        setLightboxOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [totalPhotos]);
 
   const handleToggleFav = async () => {
     const ok = await toggleFavorite(Number(id));
@@ -153,12 +184,49 @@ export default function CarDetailPage() {
           
           {/* Галерея */}
           <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-            <div className="bg-slate-950 rounded-lg overflow-hidden h-[420px] flex items-center justify-center">
+            <div
+              onClick={() => setLightboxOpen(true)}
+              className="relative group bg-slate-100 rounded-lg overflow-hidden flex items-center justify-center cursor-zoom-in"
+            >
               <img
                 src={photos[selectedPhotoIndex]}
                 alt={`${car.brand} ${car.model}`}
-                className="w-full h-full object-contain"
+                className="max-h-[540px] w-auto max-w-full object-contain transition-transform duration-300"
               />
+
+              {/* Счётчик и кнопка увеличения */}
+              <div className="absolute top-3 right-3 flex items-center space-x-2">
+                {photos.length > 1 && (
+                  <span className="bg-slate-900/75 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg backdrop-blur-sm">
+                    {selectedPhotoIndex + 1} / {photos.length}
+                  </span>
+                )}
+                <span className="bg-slate-900/75 text-white p-1.5 rounded-lg backdrop-blur-sm opacity-80 group-hover:opacity-100 transition">
+                  <Maximize2 className="w-4 h-4" />
+                </span>
+              </div>
+
+              {/* Стрелочки перелистывания без модального окна */}
+              {photos.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={prevPhoto}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 bg-slate-900/65 hover:bg-slate-900/90 text-white p-2.5 rounded-full backdrop-blur-sm transition opacity-80 sm:opacity-0 group-hover:opacity-100 shadow-lg"
+                    title="Предыдущее фото"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={nextPhoto}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 bg-slate-900/65 hover:bg-slate-900/90 text-white p-2.5 rounded-full backdrop-blur-sm transition opacity-80 sm:opacity-0 group-hover:opacity-100 shadow-lg"
+                    title="Следующее фото"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
             </div>
 
             {/* Миниатюры */}
@@ -318,6 +386,85 @@ export default function CarDetailPage() {
         </div>
 
       </div>
+
+      {/* Полноэкранное модальное окно просмотра фото (Lightbox) */}
+      {lightboxOpen && (
+        <div
+          onClick={() => setLightboxOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-sm flex flex-col justify-between p-4 md:p-6 animate-fade-in"
+        >
+          {/* Верхняя панель */}
+          <div className="flex items-center justify-between text-white">
+            <div className="text-sm font-bold flex items-center space-x-3">
+              <span>{car.brand} {car.model}, {car.year}</span>
+              <span className="bg-slate-800 text-amber-400 text-xs px-2.5 py-0.5 rounded-full">
+                {selectedPhotoIndex + 1} / {photos.length}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLightboxOpen(false)}
+              className="p-2 rounded-full bg-slate-800/80 hover:bg-slate-700 text-white transition"
+              title="Закрыть (Esc)"
+            >
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+
+          {/* Основная фотография со стрелками */}
+          <div className="relative flex-1 flex items-center justify-center my-3 min-h-0">
+            <img
+              src={photos[selectedPhotoIndex]}
+              alt={`${car.brand} ${car.model} — фото ${selectedPhotoIndex + 1}`}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[78vh] max-w-[92vw] w-auto h-auto object-contain rounded-lg shadow-2xl select-none"
+            />
+
+            {photos.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={prevPhoto}
+                  className="absolute left-2 md:left-6 top-1/2 -translate-y-1/2 bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-white p-3.5 rounded-full transition shadow-xl"
+                  title="Предыдущее фото (←)"
+                >
+                  <ChevronLeft className="w-6 h-6" />
+                </button>
+                <button
+                  type="button"
+                  onClick={nextPhoto}
+                  className="absolute right-2 md:right-6 top-1/2 -translate-y-1/2 bg-slate-800/80 hover:bg-amber-500 hover:text-slate-950 text-white p-3.5 rounded-full transition shadow-xl"
+                  title="Следующее фото (→)"
+                >
+                  <ChevronRight className="w-6 h-6" />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Полоса миниатюр внизу */}
+          {photos.length > 1 && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex justify-center space-x-2 overflow-x-auto pb-1 max-w-full mx-auto"
+            >
+              {photos.map((url, idx) => (
+                <img
+                  key={idx}
+                  src={url}
+                  alt={`Миниатюра ${idx + 1}`}
+                  onClick={() => setSelectedPhotoIndex(idx)}
+                  className={`h-14 w-20 object-cover rounded-lg cursor-pointer transition flex-shrink-0 ${
+                    idx === selectedPhotoIndex
+                      ? 'ring-2 ring-amber-400 opacity-100 scale-105'
+                      : 'opacity-50 hover:opacity-90'
+                  }`}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
     </div>
   );
