@@ -433,13 +433,21 @@ async def parse_autoru_car(session: AsyncSession, url: str, brand_name: str, min
         generation = breadcrumbs[4] if len(breadcrumbs) > 4 else None
         trim = breadcrumbs[6] if len(breadcrumbs) > 6 else specs.get("комплектация")
 
-        # Город
+        # Город (берём именно MetroListPlace__regionName, чтобы не брать станцию метро!)
         city_name = "Новосибирск"
-        city_el = soup.select_one('[class*="MetroListPlace"]')
-        if city_el:
-            city_txt = city_el.get_text(strip=True)
+        region_el = soup.select_one('[class*="MetroListPlace__regionName"]')
+        if region_el:
+            city_txt = region_el.get_text(" ", strip=True)
             if city_txt:
                 city_name = city_txt.split(",")[0].strip().title()
+        else:
+            city_el = soup.select_one('[class*="MetroListPlace"]')
+            if city_el:
+                for m_el in city_el.select('[class*="MetroListPlace__metro"], [class*="MetroList"]'):
+                    m_el.decompose()
+                city_txt = city_el.get_text(" ", strip=True).lstrip(", ")
+                if city_txt:
+                    city_name = city_txt.split(",")[0].strip().title()
 
         # Цена
         price = 0
