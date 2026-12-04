@@ -1,0 +1,8 @@
+{
+  "model_name": "CatBoostRegressor",
+  "samples_count": 981,
+  "r2": 0.822,
+  "mae": 511991,
+  "mape": 15.4,
+  "trained_at": "04.12.2026 14:30"
+}

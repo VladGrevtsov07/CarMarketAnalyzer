@@ -24,6 +24,9 @@ from .scraper_service import (
     get_or_create_model, get_or_create_generation, get_or_create_city,
     get_or_create_color, get_or_create_steering_wheel
 )
+from .ml_service import (
+    predict_car_price, compute_market_status, train_and_update_all, get_metrics
+)
 
 
 # Автоматическая инициализация таблиц и дефолтных ролей при старте
@@ -214,12 +217,8 @@ def get_favorite_cars(current_user: User = Depends(require_user), db: Session = 
 
     results = []
     for c in cars:
-        status_car = "market"
-        if avg_price > 0 and c.price:
-            if c.price < avg_price * 0.92:
-                status_car = "below_market"
-            elif c.price > avg_price * 1.08:
-                status_car = "above_market"
+        ref_price = c.predicted_price or predict_car_price(c) or int(avg_price)
+        status_car, _ = compute_market_status(c.price, ref_price)
 
         main_photo = None
         for p in c.photos:
@@ -593,12 +592,8 @@ def get_cars(
 
     results = []
     for c in cars:
-        status_car = "market"
-        if avg_price > 0 and c.price:
-            if c.price < avg_price * 0.92:
-                status_car = "below_market"
-            elif c.price > avg_price * 1.08:
-                status_car = "above_market"
+        ref_price = c.predicted_price or predict_car_price(c) or int(avg_price)
+        status_car, _ = compute_market_status(c.price, ref_price)
 
         main_photo = None
         for p in c.photos:
@@ -671,16 +666,9 @@ def get_car_detail(car_id: int, db: Session = Depends(get_db)):
         )
         avg_model_price = float(avg_res) if avg_res is not None else float(car.price)
 
-        status_car = "market"
-        if avg_model_price > 0:
-            if car.price < avg_model_price * 0.92:
-                status_car = "below_market"
-            elif car.price > avg_model_price * 1.08:
-                status_car = "above_market"
-
-        diff_percent = 0.0
-        if avg_model_price > 0:
-            diff_percent = round(((float(car.price) - avg_model_price) / avg_model_price) * 100.0, 1)
+        predicted_price = car.predicted_price or predict_car_price(car) or int(avg_model_price)
+        status_car, diff_percent = compute_market_status(car.price, predicted_price)
+        ml_metrics = get_metrics()
 
         return {
             "id": car.id,
@@ -706,7 +694,9 @@ def get_car_detail(car_id: int, db: Session = Depends(get_db)):
             "description": car.description or "Описание не указано",
             "photos": [p.photo_url for p in car.photos] if car.photos else [],
             "market_status": status_car,
-            "avg_model_price": int(avg_model_price),
+            "predicted_price": int(predicted_price),
+            "avg_model_price": int(predicted_price),
+            "ml_metrics": ml_metrics,
             "diff_percent": diff_percent,
             "created_at": car.created_at.strftime("%d.%m.%Y")
         }
@@ -1081,6 +1071,14 @@ def stop_scraper():
     if success:
         return {"status": "success", "message": "Процесс парсера останавливается..."}
     return {"status": "info", "message": "Парсер сейчас не запущен"}
+
+
+@app.post("/api/admin/ml/retrain")
+def retrain_ml_model():
+    res = train_and_update_all()
+    if res.get("status") != "success":
+        raise HTTPException(status_code=400, detail=res.get("message", "Ошибка обучения"))
+    return res
 
 
 # Раздача собранного React frontend (если собран в frontend/dist)

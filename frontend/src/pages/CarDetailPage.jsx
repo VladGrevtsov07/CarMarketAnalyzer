@@ -293,21 +293,25 @@ export default function CarDetailPage() {
 
           </div>
 
-          {/* Блок аналитики рыночной стоимости */}
+          {/* Блок аналитики рыночной стоимости (ML) */}
           <div className="bg-amber-500/10 p-5 rounded-xl border border-amber-500/30">
             <h4 className="font-bold text-slate-900 text-xs mb-2 flex items-center space-x-1.5 uppercase tracking-tight">
               <BarChart3 className="w-4 h-4 text-amber-600" />
-              <span>Анализ рыночной стоимости</span>
+              <span>Оценка стоимости (ML-модель)</span>
             </h4>
             <p className="text-xs text-slate-600 leading-relaxed mb-3">
-              Средняя цена на {car.brand} {car.model} в данном регионе составляет{' '}
+              Справедливая рыночная цена данного {car.brand} {car.model} ({car.year} г.{car.generation ? `, ${car.generation}` : ''}) с учётом пробега и характеристик:{' '}
               <strong className="text-slate-900 font-extrabold">
-                {car.avg_model_price ? car.avg_model_price.toLocaleString('ru-RU') : 0} ₽
+                {(car.predicted_price || car.avg_model_price || 0).toLocaleString('ru-RU')} ₽
               </strong>.
             </p>
             <div className="text-[11px] text-slate-500 bg-white p-2.5 rounded-lg border border-amber-500/20 flex items-start space-x-1.5">
               <Info className="w-3.5 h-3.5 text-amber-500 flex-shrink-0 mt-0.5" />
-              <span>Оценка сформирована автоматически на основе агрегированных данных.</span>
+              <span>
+                {car.ml_metrics?.samples_count > 0
+                  ? `Рассчитано моделью ${car.ml_metrics.model_name} на базе ${car.ml_metrics.samples_count} объявлений (R² = ${car.ml_metrics.r2}, средняя погрешность ${car.ml_metrics.mape}%).`
+                  : 'Оценка сформирована автоматически на основе характеристик автомобиля.'}
+              </span>
             </div>
           </div>
 
