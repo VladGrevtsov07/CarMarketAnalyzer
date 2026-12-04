@@ -223,12 +223,72 @@ async def parse_drom_car(session: AsyncSession, url: str, brand_name: str, min_y
         if not model_name:
             model_name = model_slug.replace('_', ' ').title()
 
-        city_name = "Новосибирск"
+        DROM_CITY_SLUGS = {
+            "moscow": "Москва",
+            "spb": "Санкт-Петербург",
+            "novosibirsk": "Новосибирск",
+            "krasnodar": "Краснодар",
+            "ekaterinburg": "Екатеринбург",
+            "vladivostok": "Владивосток",
+            "khabarovsk": "Хабаровск",
+            "irkutsk": "Иркутск",
+            "krasnoyarsk": "Красноярск",
+            "omsk": "Омск",
+            "tomsk": "Томск",
+            "barnaul": "Барнаул",
+            "kemerovo": "Кемерово",
+            "tyumen": "Тюмень",
+            "kazan": "Казань",
+            "samara": "Самара",
+            "ufa": "Уфа",
+            "chelyabinsk": "Челябинск",
+            "perm": "Пермь",
+            "rostov-na-donu": "Ростов-на-Дону",
+            "voronezh": "Воронеж",
+            "volgograd": "Волгоград",
+            "nizhny-novgorod": "Нижний Новгород",
+            "sochi": "Сочи",
+            "kaliningrad": "Калининград",
+            "novokuznetsk": "Новокузнецк",
+            "chita": "Чита",
+            "yakutsk": "Якутск",
+            "surgut": "Сургут",
+            "blagoveshchensk": "Благовещенск",
+            "ulan-ude": "Улан-Удэ",
+            "yuzhno-sakhalinsk": "Южно-Сахалинск",
+            "petropavlovsk-kamchatskiy": "Петропавловск-Камчатский"
+        }
+
+        city_name = None
         for div in soup.find_all(["div", "span", "p"]):
             t = div.text.strip()
             if t.startswith("Город:"):
                 city_name = t.replace("Город:", "").strip().title()
                 break
+
+        if not city_name:
+            # Берём из слага в URL (например auto.drom.ru/moscow/...)
+            city_slug = url_parts[3].lower() if len(url_parts) > 3 else ""
+            if city_slug in DROM_CITY_SLUGS:
+                city_name = DROM_CITY_SLUGS[city_slug]
+
+        if not city_name:
+            # Берём из хлебных крошек: "Продажа авто в Москве"
+            for a in soup.find_all("a", attrs={"data-ftid": "header_breadcrumb_link"}):
+                txt = a.get_text(" ", strip=True)
+                m_city = re.search(r'Продажа авто в\s+(.+)', txt, re.IGNORECASE)
+                if m_city:
+                    raw_c = m_city.group(1).strip()
+                    if raw_c.lower() == "москве":
+                        city_name = "Москва"
+                    elif raw_c.lower().endswith("е") and len(raw_c) > 3:
+                        city_name = raw_c[:-1]
+                    else:
+                        city_name = raw_c
+                    break
+
+        if not city_name:
+            city_name = "Новосибирск"
 
         # Цена
         price = 0
