@@ -153,10 +153,45 @@ def get_or_create_model(db, brand_id: int, name: str) -> CarModel:
     return model
 
 
-def get_or_create_generation(db, model_id: int, name: Optional[str]) -> Optional[Generation]:
+ROMAN_TO_INT = {
+    "XII": 12, "XI": 11, "X": 10, "IX": 9, "VIII": 8,
+    "VII": 7, "VI": 6, "V": 5, "IV": 4, "III": 3, "II": 2, "I": 1
+}
+
+
+def normalize_generation(name: Optional[str]) -> Optional[str]:
+    """Приводит названия поколений с Auto.ru (римские) и Drom.ru к единому формату 'N поколение[, рестайлинг]'."""
     if not name:
         return None
-    name_clean = name.strip()
+    s = name.strip()
+    if not s:
+        return None
+
+    # Если строка начинается с римской цифры (например, 'IV', 'III Рестайлинг', 'II (Z51) Рестайлинг 2')
+    m = re.match(r'^(XII|XI|IX|VIII|VII|VI|IV|III|II|X|V|I)(?:\s+|$)(.*)$', s)
+    if m:
+        roman, rest = m.group(1), m.group(2).strip()
+        num = ROMAN_TO_INT[roman]
+        # Убираем пометки в скобках типа (Global market), (Z51), (2020)
+        rest_clean = re.sub(r'\([^)]*\)', '', rest).strip()
+        rest_clean = re.sub(r'\b(?:China Market|Global market)\b', '', rest_clean, flags=re.IGNORECASE).strip()
+
+        # Проверяем рестайлинг
+        rest_m = re.search(r'рестайлинг(?:\s*(\d+))?', rest_clean, flags=re.IGNORECASE)
+        if rest_m:
+            r_num = rest_m.group(1)
+            if r_num and int(r_num) > 1:
+                return f"{num} поколение, {r_num} рестайлинг"
+            return f"{num} поколение, рестайлинг"
+        return f"{num} поколение"
+
+    # Если уже в формате Дрома ('3 поколение, рестайлинг' или '4 поколение')
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
+
+
+def get_or_create_generation(db, model_id: int, name: Optional[str]) -> Optional[Generation]:
+    name_clean = normalize_generation(name)
     if not name_clean:
         return None
     gen = db.query(Generation).filter(
