@@ -44,7 +44,10 @@ export default function CatalogPage() {
   const [pages, setPages] = useState(1);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
+  const [randomSeed, setRandomSeed] = useState(() => String(Math.floor(Math.random() * 10000000)));
+  const loadMoreRef = useRef(null);
 
   // История поиска пользователя (кэш + бэкенд)
   const [searchHistory, setSearchHistory] = useState([]);
@@ -172,22 +175,54 @@ export default function CatalogPage() {
     return matched;
   }, [filters.brand, filters.model, filterOptions]);
 
-  // Загрузка объявлений
-  const fetchCars = async (currentPage = 1, currentFilters = filters, currentRegion = activeRegion, currentCondition = conditionTab) => {
-    setLoading(true);
+  const hasActiveFilters = (f, cond) => {
+    return Boolean(
+      f.brand || f.model || f.generation ||
+      f.price_from || f.price_to ||
+      f.year_from || f.year_to ||
+      f.mileage_from || f.mileage_to ||
+      f.engine_type || f.transmission || f.drive ||
+      f.only_unsold || cond !== 'all'
+    );
+  };
+
+  // Загрузка объявлений (с поддержкой бесконечной прокрутки append=true)
+  const fetchCars = async (
+    currentPage = 1,
+    currentFilters = filters,
+    currentRegion = activeRegion,
+    currentCondition = conditionTab,
+    append = false,
+    seedOverride = randomSeed
+  ) => {
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
+      const useRandomSeed = (!currentFilters.sort || currentFilters.sort === 'newest') && !hasActiveFilters(currentFilters, currentCondition);
       const queryParams = {
         page: currentPage,
         limit: 12,
         ...currentFilters,
         only_unsold: currentFilters.only_unsold ? 'true' : undefined,
         region: currentRegion !== 'Все регионы' ? currentRegion : undefined,
-        condition: currentCondition !== 'all' ? currentCondition : undefined
+        condition: currentCondition !== 'all' ? currentCondition : undefined,
+        seed: useRandomSeed ? seedOverride : undefined
       };
 
       const data = await carsAPI.getCars(queryParams);
-      setCars(data.items || []);
+      const incoming = data.items || [];
+      if (append) {
+        setCars(prev => {
+          const existingIds = new Set(prev.map(x => x.id));
+          return [...prev, ...incoming.filter(x => !existingIds.has(x.id))];
+        });
+      } else {
+        setCars(incoming);
+      }
       setTotal(data.total || 0);
       setPages(data.pages || 1);
       setPage(data.page || 1);
@@ -195,12 +230,31 @@ export default function CatalogPage() {
       setError(err.message);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
   };
 
   useEffect(() => {
-    fetchCars(1, filters, activeRegion, conditionTab);
+    fetchCars(1, filters, activeRegion, conditionTab, false);
   }, [conditionTab, activeRegion, filters.sort]);
+
+  // Бесконечная подгрузка при прокрутке вниз
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && !loading && !loadingMore && page < pages) {
+          fetchCars(page + 1, filters, activeRegion, conditionTab, true);
+        }
+      },
+      { rootMargin: '250px' }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loading, loadingMore, page, pages, filters, activeRegion, conditionTab, randomSeed]);
 
   const handleInputChange = (field, value) => {
     setFilters(prev => {
@@ -333,10 +387,12 @@ export default function CatalogPage() {
       only_unsold: false,
       sort: 'newest'
     };
+    const nextSeed = String(Math.floor(Math.random() * 10000000));
+    setRandomSeed(nextSeed);
     setFilters(emptyFilters);
     setActiveRegion('Новосибирская область');
     setConditionTab('all');
-    fetchCars(1, emptyFilters, 'Новосибирская область', 'all');
+    fetchCars(1, emptyFilters, 'Новосибирская область', 'all', false, nextSeed);
   };
 
   const handleRegionClick = (chip) => {
@@ -845,28 +901,27 @@ export default function CatalogPage() {
         </div>
       )}
 
-      {/* 6. Пагинация */}
-      {!loading && pages > 1 && (
-        <div className="flex items-center justify-center gap-2 pt-6">
-          <button
-            disabled={page <= 1}
-            onClick={() => fetchCars(page - 1, filters, activeRegion, conditionTab)}
-            className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-all"
-          >
-            ← Назад
-          </button>
-          
-          <span className="text-xs font-semibold text-slate-600 px-3 py-1 bg-slate-100 rounded-lg">
-            Страница {page} из {pages}
-          </span>
-
-          <button
-            disabled={page >= pages}
-            onClick={() => fetchCars(page + 1, filters, activeRegion, conditionTab)}
-            className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm transition-all"
-          >
-            Вперёд →
-          </button>
+      {/* 6. Триггер бесконечной подгрузки (Infinite Scroll) */}
+      {!loading && cars.length > 0 && (
+        <div ref={loadMoreRef} className="py-8 flex flex-col items-center justify-center text-xs text-slate-400">
+          {loadingMore ? (
+            <div className="flex items-center space-x-2 text-slate-600 font-semibold">
+              <Loader2 className="w-5 h-5 animate-spin text-amber-500" />
+              <span>Подгружаем ещё объявления...</span>
+            </div>
+          ) : page < pages ? (
+            <button
+              type="button"
+              onClick={() => fetchCars(page + 1, filters, activeRegion, conditionTab, true)}
+              className="px-5 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-bold shadow-sm transition"
+            >
+              Загрузить ещё ({cars.length} из {total.toLocaleString('ru-RU')})
+            </button>
+          ) : (
+            <span className="text-slate-400 font-medium">
+              Показаны все {total.toLocaleString('ru-RU')} объявлений
+            </span>
+          )}
         </div>
       )}
 

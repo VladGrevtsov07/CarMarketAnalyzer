@@ -494,6 +494,7 @@ def get_cars(
     region: Optional[str] = None,
     condition: Optional[str] = None,  # 'all', 'used', 'new'
     sort: Optional[str] = "newest",   # 'newest', 'price_asc', 'price_desc', 'year_desc', 'mileage_asc'
+    seed: Optional[str] = None,       # Случайный seed для рандомной выдачи без дубликатов при скролле
     page: int = Query(1, ge=1),
     limit: int = Query(12, ge=1, le=50),
     db: Session = Depends(get_db)
@@ -580,6 +581,8 @@ def get_cars(
         query = query.order_by(Car.mileage.asc().nulls_last())
     elif sort == "engine_vol_desc":
         query = query.order_by(EngineVolume.volume.desc().nulls_last())
+    elif seed:
+        query = query.order_by(func.md5(func.concat(Car.id, f"_{seed}")))
     else:
         query = query.order_by(Car.id.desc())
 
