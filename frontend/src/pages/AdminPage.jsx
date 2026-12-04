@@ -456,18 +456,6 @@ export default function AdminPage() {
           <Users className="w-4 h-4" />
           <span>Пользователи и роли ({usersList.length})</span>
         </button>
-
-        <button
-          onClick={() => setActiveTab('analytics')}
-          className={`flex items-center space-x-2 px-4 py-2.5 rounded-xl transition ${
-            activeTab === 'analytics'
-              ? 'bg-slate-900 text-white shadow-sm'
-              : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
-          }`}
-        >
-          <Cpu className="w-4 h-4" />
-          <span>Модель ML и Аудит</span>
-        </button>
       </div>
 
       {/* ========================================================
@@ -987,66 +975,6 @@ export default function AdminPage() {
                 ))}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================
-          ВКЛАДКА 4: ML И АНАЛИТИКА
-          ======================================================== */}
-      {activeTab === 'analytics' && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-400 mb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Объявлений в БД</span>
-                <Car className="w-5 h-5 text-amber-500" />
-              </div>
-              <div className="text-2xl font-black text-slate-900">{carsTotal || stats.cars_count}</div>
-              <div className="text-[11px] text-emerald-600 font-semibold mt-1">
-                База данных нормализована (3НФ)
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-400 mb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Источники данных</span>
-                <Network className="w-5 h-5 text-indigo-500" />
-              </div>
-              <div className="text-2xl font-black text-slate-900">3 площадки</div>
-              <div className="text-[11px] text-slate-500 font-medium mt-1">Drom.ru, Avito, Auto.ru</div>
-            </div>
-
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-400 mb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">ML Модель оценки</span>
-                <Cpu className="w-5 h-5 text-emerald-500" />
-              </div>
-              <div className="text-2xl font-black text-slate-900">CatBoost v1.2</div>
-              <div className="text-[11px] text-emerald-600 font-semibold mt-1">
-                R²: 0.912 (MAE ±48 500 ₽)
-              </div>
-            </div>
-
-            <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
-              <div className="flex items-center justify-between text-slate-400 mb-2">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-500">Пользователи</span>
-                <Users className="w-5 h-5 text-slate-500" />
-              </div>
-              <div className="text-2xl font-black text-slate-900">{usersList.length} аккаунтов</div>
-              <div className="text-[11px] text-slate-500 font-medium mt-1">
-                {usersList.filter(u => u.role === 'admin').length} админа
-              </div>
-            </div>
-          </div>
-
-          <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
-            <h3 className="text-sm font-bold text-slate-900 uppercase tracking-tight mb-2">
-              Информация об архитектуре модели оценки
-            </h3>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Модель градиентного бустинга CatBoostRegressor прогнозирует рыночную стоимость автомобиля на основе марки, модели, года выпуска, пробега, объёма и типа двигателя, привода и коробки передач. В карточке авто вычисляется статус («Ниже рынка», «Рыночная цена», «Выше рынка») относительно рассчитанного среза.
-            </p>
           </div>
         </div>
       )}
