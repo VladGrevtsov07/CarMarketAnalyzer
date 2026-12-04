@@ -917,7 +917,7 @@ def get_scraper_status():
 
 
 @app.post("/api/admin/scraper/run")
-def trigger_scraper(data: dict):
+async def trigger_scraper(data: dict):
     if scraper_state["is_running"]:
         raise HTTPException(status_code=400, detail="Сбор данных уже выполняется в данный момент!")
 
