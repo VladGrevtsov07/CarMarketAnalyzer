@@ -74,7 +74,7 @@ export default function CatalogPage() {
   const [conditionTab, setConditionTab] = useState('all');
 
   // Выбранный регион
-  const [activeRegion, setActiveRegion] = useState('Новосибирская область');
+  const [activeRegion, setActiveRegion] = useState(() => user?.default_region || 'Новосибирская область');
   const [customCityModal, setCustomCityModal] = useState(false);
   const [customCityInput, setCustomCityInput] = useState('');
 
@@ -388,11 +388,12 @@ export default function CatalogPage() {
       sort: 'newest'
     };
     const nextSeed = String(Math.floor(Math.random() * 10000000));
+    const defRegion = user?.default_region || 'Новосибирская область';
     setRandomSeed(nextSeed);
     setFilters(emptyFilters);
-    setActiveRegion('Новосибирская область');
+    setActiveRegion(defRegion);
     setConditionTab('all');
-    fetchCars(1, emptyFilters, 'Новосибирская область', 'all', false, nextSeed);
+    fetchCars(1, emptyFilters, defRegion, 'all', false, nextSeed);
   };
 
   const handleRegionClick = (chip) => {

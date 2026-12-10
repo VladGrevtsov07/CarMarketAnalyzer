@@ -70,6 +70,11 @@ export function AuthProvider({ children }) {
     setFavoriteIds(new Set());
   };
 
+  const updateUser = (userData) => {
+    setUser(userData);
+    localStorage.setItem('user_info', JSON.stringify(userData));
+  };
+
   const toggleFavorite = async (carId) => {
     if (!user) {
       return false; // Требуется логин
@@ -96,6 +101,7 @@ export function AuthProvider({ children }) {
       login,
       register,
       logout,
+      updateUser,
       favoriteIds,
       toggleFavorite,
       refreshFavoriteIds

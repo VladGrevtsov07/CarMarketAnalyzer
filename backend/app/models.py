@@ -24,6 +24,8 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     email = Column(String(255), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
+    full_name = Column(String(100), nullable=True)
+    default_region = Column(String(100), nullable=True, default="Новосибирская область")
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False, default=1)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)

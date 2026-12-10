@@ -18,8 +18,11 @@ class UserLogin(BaseModel):
 class UserOut(BaseModel):
     id: int
     email: str
+    full_name: Optional[str] = None
+    default_region: Optional[str] = "Новосибирская область"
     role: str
     is_admin: bool = False
+    created_at: Optional[str] = None
 
     class Config:
         from_attributes = True

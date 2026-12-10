@@ -114,3 +114,15 @@ export const adminAPI = {
     method: 'POST'
   })
 };
+
+export const profileAPI = {
+  getProfile: () => apiRequest('/profile'),
+  updateProfile: (data) => apiRequest('/profile', {
+    method: 'PUT',
+    body: JSON.stringify(data)
+  }),
+  changePassword: (oldPassword, newPassword) => apiRequest('/profile/password', {
+    method: 'POST',
+    body: JSON.stringify({ old_password: oldPassword, new_password: newPassword })
+  })
+};

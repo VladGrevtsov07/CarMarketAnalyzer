@@ -112,6 +112,18 @@ app.add_middleware(
 
 # --- АВТОРИЗАЦИЯ ---
 
+def _build_user_out(user: User) -> UserOut:
+    return UserOut(
+        id=user.id,
+        email=user.email,
+        full_name=user.full_name,
+        default_region=user.default_region or "Новосибирская область",
+        role=user.role.name if user.role else "buyer",
+        is_admin=bool(user.role and user.role.name == "admin"),
+        created_at=user.created_at.strftime("%d.%m.%Y") if user.created_at else None
+    )
+
+
 @app.post("/api/auth/register", response_model=TokenResponse)
 def register(data: UserRegister, db: Session = Depends(get_db)):
     email_clean = data.email.strip().lower()
@@ -135,13 +147,7 @@ def register(data: UserRegister, db: Session = Depends(get_db)):
     db.refresh(new_user)
 
     token = create_access_token({"sub": str(new_user.id)})
-    user_out = UserOut(
-        id=new_user.id,
-        email=new_user.email,
-        role=new_user.role.name if new_user.role else "buyer",
-        is_admin=bool(new_user.role and new_user.role.name == "admin")
-    )
-    return TokenResponse(access_token=token, token_type="bearer", user=user_out)
+    return TokenResponse(access_token=token, token_type="bearer", user=_build_user_out(new_user))
 
 
 @app.post("/api/auth/login", response_model=TokenResponse)
@@ -153,23 +159,56 @@ def login(data: UserLogin, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Неверный email или пароль")
 
     token = create_access_token({"sub": str(user.id)})
-    user_out = UserOut(
-        id=user.id,
-        email=user.email,
-        role=user.role.name if user.role else "buyer",
-        is_admin=bool(user.role and user.role.name == "admin")
-    )
-    return TokenResponse(access_token=token, token_type="bearer", user=user_out)
+    return TokenResponse(access_token=token, token_type="bearer", user=_build_user_out(user))
 
 
 @app.get("/api/auth/me", response_model=UserOut)
 def get_me(current_user: User = Depends(require_user)):
-    return UserOut(
-        id=current_user.id,
-        email=current_user.email,
-        role=current_user.role.name if current_user.role else "buyer",
-        is_admin=bool(current_user.role and current_user.role.name == "admin")
-    )
+    return _build_user_out(current_user)
+
+
+# --- ПРОФИЛЬ И НАСТРОЙКИ ПОЛЬЗОВАТЕЛЯ ---
+
+@app.get("/api/profile")
+def get_profile(current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    favs_count = db.query(Favorite).filter(Favorite.user_id == current_user.id).count()
+    history_count = db.query(SearchHistory).filter(SearchHistory.user_id == current_user.id).count()
+    return {
+        "user": _build_user_out(current_user),
+        "favorites_count": favs_count,
+        "search_history_count": history_count
+    }
+
+
+@app.put("/api/profile", response_model=UserOut)
+def update_profile(data: dict, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    if "full_name" in data:
+        name_val = (data.get("full_name") or "").strip()
+        current_user.full_name = name_val if name_val else None
+
+    if "default_region" in data:
+        reg_val = (data.get("default_region") or "").strip()
+        current_user.default_region = reg_val if reg_val else "Новосибирская область"
+
+    db.commit()
+    db.refresh(current_user)
+    return _build_user_out(current_user)
+
+
+@app.post("/api/profile/password")
+def change_password(data: dict, current_user: User = Depends(require_user), db: Session = Depends(get_db)):
+    old_password = data.get("old_password", "")
+    new_password = data.get("new_password", "")
+
+    if not verify_password(old_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Текущий пароль указан неверно")
+
+    if len(new_password) < 4:
+        raise HTTPException(status_code=400, detail="Новый пароль должен содержать минимум 4 символа")
+
+    current_user.hashed_password = hash_password(new_password)
+    db.commit()
+    return {"status": "success", "message": "Пароль успешно изменён"}
 
 
 # --- ИЗБРАННОЕ ---

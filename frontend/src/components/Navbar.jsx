@@ -52,13 +52,17 @@ export default function Navbar() {
           {/* Блок пользователя или Гостя */}
           {user ? (
             <div className="flex items-center space-x-2.5">
-              <div className="flex items-center space-x-2 bg-slate-800 py-1.5 px-3 rounded-lg border border-slate-700">
+              <Link
+                to="/profile"
+                title="Личный кабинет"
+                className="flex items-center space-x-2 bg-slate-800 hover:bg-slate-700 py-1.5 px-3 rounded-lg border border-slate-700 transition"
+              >
                 <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                <span className="font-medium text-slate-200">{user.email}</span>
+                <span className="font-medium text-slate-200 max-w-[180px] truncate">{user.full_name || user.email}</span>
                 <span className="bg-slate-700 text-amber-300 px-1.5 py-0.5 rounded text-[10px] font-bold uppercase">
                   {(user.role === 'admin' || user.is_admin) ? 'Админ' : 'Покупатель'}
                 </span>
-              </div>
+              </Link>
               <button
                 onClick={() => {
                   logout();
